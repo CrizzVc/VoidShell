@@ -74,13 +74,6 @@ constexpr SizePreset kMusicSizePresets[] = {
     { 5, 2, L"5×2" }
 };
 
-constexpr SizePreset kImageSizePresets[] = {
-    { 1, 1, L"1×1" },
-    { 2, 2, L"2×2" },
-    { 3, 3, L"3×3" },
-    { 4, 4, L"4×4" }
-};
-
 struct SnapOption {
     ClockSnapPreset preset;
     const wchar_t* label;
@@ -385,7 +378,7 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
         break;
     case HitKind::AddWithStyle:
         if (callbacks_.onAddWidget) {
-            const std::uint32_t newId = callbacks_.onAddWidget(WidgetKind::Clock, static_cast<ClockStyle>(hit->value), MusicStyle::ClassicDark, {});
+            const std::uint32_t newId = callbacks_.onAddWidget(WidgetKind::Clock, static_cast<ClockStyle>(hit->value), MusicStyle::ClassicDark);
             if (newId != 0) {
                 selectedId_ = newId;
                 SetPage(Page::EditWidget);
@@ -395,7 +388,7 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
         break;
     case HitKind::AddMusicWidget:
         if (callbacks_.onAddWidget) {
-            const std::uint32_t newId = callbacks_.onAddWidget(WidgetKind::Music, ClockStyle::Minimal, static_cast<MusicStyle>(hit->value), {});
+            const std::uint32_t newId = callbacks_.onAddWidget(WidgetKind::Music, ClockStyle::Minimal, static_cast<MusicStyle>(hit->value));
             if (newId != 0) {
                 selectedId_ = newId;
                 SetPage(Page::EditWidget);
@@ -403,32 +396,6 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
             Render();
         }
         break;
-    case HitKind::AddImageWidget: {
-        if (callbacks_.chooseImage && callbacks_.onAddWidget) {
-            const std::wstring path = callbacks_.chooseImage();
-            if (!path.empty()) {
-                const std::uint32_t newId = callbacks_.onAddWidget(WidgetKind::Image, ClockStyle::Minimal, MusicStyle::ClassicDark, path);
-                if (newId != 0) {
-                    selectedId_ = newId;
-                    SetPage(Page::EditWidget);
-                }
-                Render();
-            }
-        }
-        break;
-    }
-    case HitKind::ChooseImage: {
-        auto [ok, cfg] = findSelected();
-        if (ok && callbacks_.chooseImage && callbacks_.onUpdateWidget) {
-            const std::wstring path = callbacks_.chooseImage();
-            if (!path.empty()) {
-                cfg.imagePath = path;
-                callbacks_.onUpdateWidget(cfg, false);
-                Render();
-            }
-        }
-        break;
-    }
     case HitKind::OpenEditWidget:
         selectedId_ = hit->id;
         SetPage(Page::EditWidget);
@@ -479,10 +446,9 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
     case HitKind::SizeOption: {
         auto [ok, cfg] = findSelected();
         if (ok && callbacks_.onUpdateWidget) {
-            const int maxIdx = (cfg.kind == WidgetKind::Image) ? 4 : ((cfg.kind == WidgetKind::Music) ? 4 : 3);
+            const int maxIdx = (cfg.kind == WidgetKind::Music) ? 4 : 3;
             if (hit->value >= 0 && hit->value < maxIdx) {
-                const auto& presets = (cfg.kind == WidgetKind::Image) ? kImageSizePresets
-                    : ((cfg.kind == WidgetKind::Music) ? kMusicSizePresets : kClockSizePresets);
+                const auto& presets = (cfg.kind == WidgetKind::Music) ? kMusicSizePresets : kClockSizePresets;
                 cfg.gridCols = presets[hit->value].cols;
                 cfg.gridRows = presets[hit->value].rows;
                 callbacks_.onUpdateWidget(cfg, true);
@@ -827,23 +793,6 @@ void WidgetManagerWindow::DrawHomePage(
 
     y += musicCardH + 16.0f;
 
-    // Custom image widget card
-    {
-        const D2D1_RECT_F imageCard = D2D1::RectF(left, y, left + contentW, y + 82.0f);
-        const bool imageHover = (hoveredKind_ == HitKind::AddImageWidget);
-        rt->FillRoundedRectangle(D2D1::RoundedRect(imageCard, 14.0f, 14.0f), imageHover ? cardHov.Get() : cardBg.Get());
-        rt->DrawRoundedRectangle(D2D1::RoundedRect(imageCard, 14.0f, 14.0f), imageHover ? accent.Get() : border.Get(), imageHover ? 1.6f : 1.0f);
-
-        const D2D1_RECT_F preview = D2D1::RectF(imageCard.left + 14.0f, imageCard.top + 12.0f, imageCard.left + 86.0f, imageCard.bottom - 12.0f);
-        rt->FillRoundedRectangle(D2D1::RoundedRect(preview, 10.0f, 10.0f), cardBg.Get());
-        DrawTextStr(rt, L"IMG", pillFmt.Get(), preview, accent.Get());
-
-        DrawTextStr(rt, L"+  Imagen personalizada", pillFmt.Get(), D2D1::RectF(preview.right + 14.0f, imageCard.top + 16.0f, imageCard.right - 16.0f, imageCard.top + 42.0f), imageHover ? textMain.Get() : accent.Get());
-        DrawTextStr(rt, L"Selecciona PNG, JPG, BMP o GIF · Tamaños 1×1 a 4×4", pillFmt.Get(), D2D1::RectF(preview.right + 14.0f, imageCard.top + 44.0f, imageCard.right - 16.0f, imageCard.bottom - 10.0f), textSub.Get());
-        hitRegions_.push_back({ imageCard, HitKind::AddImageWidget, 0, 0 });
-        y += 98.0f;
-    }
-
     // 2x2 Clock styles grid
     const int cols = 2;
     const float cardW = (contentW - gridGap) / static_cast<float>(cols);
@@ -995,15 +944,6 @@ void WidgetManagerWindow::DrawActiveWidgetsPage(
                 false,
                 0.0f
             );
-        } else if (item.kind == WidgetKind::Image) {
-            ImageWidget::DrawImageCard(
-                rt,
-                D2D1::RectF(cRect.left + 14.0f, cRect.top + 14.0f, cRect.left + 132.0f, cRect.bottom - 14.0f),
-                item,
-                nullptr,
-                false,
-                false
-            );
         } else {
             ClockWidget::DrawClockCard(
                 rt,
@@ -1024,8 +964,6 @@ void WidgetManagerWindow::DrawActiveWidgetsPage(
         wchar_t meta1[80]{};
         if (item.kind == WidgetKind::Music) {
             std::swprintf(meta1, 80, L"Estilo: %s", MusicStyleName(item.musicStyle));
-        } else if (item.kind == WidgetKind::Image) {
-            std::swprintf(meta1, 80, L"Tipo: Imagen personalizada");
         } else {
             std::swprintf(meta1, 80, L"Estilo: %s", ClockStyleName(item.style));
         }
@@ -1079,7 +1017,6 @@ void WidgetManagerWindow::DrawEditWidgetPage(
     rt->CreateSolidColorBrush(D2D1::ColorF(0.99f, 0.56f, 0.62f, 1.0f), dangerText.GetAddressOf());
 
     const bool isMusic = (selected.kind == WidgetKind::Music);
-    const bool isImage = (selected.kind == WidgetKind::Image);
     const float pad = 30.0f;
     const float left = x0 + pad;
     const float right = x0 + w - pad;
@@ -1090,8 +1027,6 @@ void WidgetManagerWindow::DrawEditWidgetPage(
     auto lblFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_MEDIUM, 12.0f, DWRITE_TEXT_ALIGNMENT_CENTER);
     auto valFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.0f, DWRITE_TEXT_ALIGNMENT_TRAILING);
     auto titleFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_SEMI_BOLD, 20.0f);
-    auto nameFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 14.0f);
-    auto subFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_REGULAR, 12.5f);
 
     // Back button + header
     const D2D1_RECT_F backRect = D2D1::RectF(left, 18.0f, left + 185.0f, 44.0f);
@@ -1101,8 +1036,6 @@ void WidgetManagerWindow::DrawEditWidgetPage(
     wchar_t heading[128]{};
     if (isMusic) {
         std::swprintf(heading, 128, L"Editando %s  ·  %s", selected.name.c_str(), MusicStyleName(selected.musicStyle));
-    } else if (isImage) {
-        std::swprintf(heading, 128, L"Editando %s  ·  Imagen personalizada", selected.name.c_str());
     } else {
         std::swprintf(heading, 128, L"Editando %s  ·  %s", selected.name.c_str(), ClockStyleName(selected.style));
     }
@@ -1133,27 +1066,16 @@ void WidgetManagerWindow::DrawEditWidgetPage(
 
     if (isMusic) {
         MusicWidget::DrawMusicCard(rt, dwriteFactory_, prevBounds, selected, media, previewArtBitmap_.Get(), previewBlurredBitmap_.Get(), 0, false, false, false, 0.0f);
-    } else if (isImage) {
-        ImageWidget::DrawImageCard(rt, prevBounds, selected, nullptr, false, false);
     } else {
         ClockWidget::DrawClockCard(rt, dwriteFactory_, prevBounds, selected, time, false, false, false);
     }
 
     float y = stageRect.bottom + 18.0f;
 
-    DrawTextStr(rt, isImage ? L"IMAGEN" : L"ESTILO DE DISEÑO", secFmt.Get(), D2D1::RectF(left, y, right, y + 18.0f), textSub.Get());
+    DrawTextStr(rt, L"ESTILO DE DISEÑO", secFmt.Get(), D2D1::RectF(left, y, right, y + 18.0f), textSub.Get());
     y += 22.0f;
 
-    if (isImage) {
-        const D2D1_RECT_F chooseRect = D2D1::RectF(left, y, right, y + 82.0f);
-        const bool isHov = (hoveredKind_ == HitKind::ChooseImage);
-        rt->FillRoundedRectangle(D2D1::RoundedRect(chooseRect, 10.0f, 10.0f), isHov ? cardHov.Get() : cardBg.Get());
-        rt->DrawRoundedRectangle(D2D1::RoundedRect(chooseRect, 10.0f, 10.0f), isHov ? accent.Get() : border.Get(), isHov ? 1.6f : 1.0f);
-        DrawTextStr(rt, L"Cambiar imagen...", nameFmt.Get(), D2D1::RectF(chooseRect.left + 16.0f, chooseRect.top + 12.0f, chooseRect.right - 16.0f, chooseRect.top + 38.0f), isHov ? textMain.Get() : accent.Get());
-        DrawTextStr(rt, selected.imagePath.empty() ? L"Sin archivo seleccionado" : selected.imagePath, subFmt.Get(), D2D1::RectF(chooseRect.left + 16.0f, chooseRect.top + 43.0f, chooseRect.right - 16.0f, chooseRect.bottom - 10.0f), textSub.Get());
-        hitRegions_.push_back({ chooseRect, HitKind::ChooseImage, selected.id, 0 });
-        y += 102.0f;
-    } else if (isMusic) {
+    if (isMusic) {
         const float gap = 14.0f;
         const float styleCardW = (contentW - gap) * 0.5f;
         const float styleCardH = 104.0f;
@@ -1259,8 +1181,8 @@ void WidgetManagerWindow::DrawEditWidgetPage(
 
     // Size + Toggles
     y += 72.0f;
-    const int szCount = isImage ? 4 : (isMusic ? 4 : 3);
-    const SizePreset* szPresets = isImage ? kImageSizePresets : (isMusic ? kMusicSizePresets : kClockSizePresets);
+    const int szCount = isMusic ? 4 : 3;
+    const SizePreset* szPresets = isMusic ? kMusicSizePresets : kClockSizePresets;
     DrawTextStr(rt, L"TAMAÑO EN CUADRÍCULA", secFmt.Get(), D2D1::RectF(left, y, left + halfW, y + 18.0f), textSub.Get());
     const float pillGap = 10.0f;
     const float szW = (halfW - pillGap * static_cast<float>(szCount - 1)) / static_cast<float>(szCount);
@@ -1274,13 +1196,7 @@ void WidgetManagerWindow::DrawEditWidgetPage(
         hitRegions_.push_back({ r, HitKind::SizeOption, selected.id, i });
     }
 
-    if (isImage) {
-        DrawTextStr(rt, L"AJUSTE", secFmt.Get(), D2D1::RectF(opLeft, y, right, y + 18.0f), textSub.Get());
-        const D2D1_RECT_F fitRect = D2D1::RectF(opLeft, y + 24.0f, right, y + 56.0f);
-        rt->FillRoundedRectangle(D2D1::RoundedRect(fitRect, 8.0f, 8.0f), cardBg.Get());
-        rt->DrawRoundedRectangle(D2D1::RoundedRect(fitRect, 8.0f, 8.0f), accent.Get(), 1.5f);
-        DrawTextStr(rt, L"Recorte proporcional", lblFmt.Get(), fitRect, textMain.Get());
-    } else if (!isMusic) {
+    if (!isMusic) {
         DrawTextStr(rt, L"OPCIONES", secFmt.Get(), D2D1::RectF(opLeft, y, right, y + 18.0f), textSub.Get());
         struct ToggleItem {
             HitKind kind;

@@ -6,7 +6,6 @@
 #include <cstdio>
 #include <filesystem>
 #include <string>
-#include <shobjidl.h>
 
 #include "core/ConfigStore.hpp"
 
@@ -18,10 +17,9 @@ enum TrayMenuCmd : UINT {
     kTrayOpenManager = 1,
     kTrayAddClock = 2,
     kTrayAddMusic = 3,
-    kTrayAddImage = 4,
-    kTrayResolveCollisions = 5,
-    kTrayRemoveAll = 6,
-    kTrayExit = 7
+    kTrayResolveCollisions = 4,
+    kTrayRemoveAll = 5,
+    kTrayExit = 6
 };
 
 std::wstring GetWindowClassText(HWND hwnd) {
@@ -53,10 +51,6 @@ VoidShellApp::~VoidShellApp() {
         ::DestroyWindow(hostHwnd_);
         hostHwnd_ = nullptr;
     }
-    if (comInitialized_) {
-        ::OleUninitialize();
-        comInitialized_ = false;
-    }
 }
 
 bool VoidShellApp::CreateHostWindow() {
@@ -85,9 +79,6 @@ bool VoidShellApp::CreateHostWindow() {
 }
 
 bool VoidShellApp::Initialize() {
-    const HRESULT oleHr = ::OleInitialize(nullptr);
-    comInitialized_ = SUCCEEDED(oleHr);
-
     taskbarCreatedMsg_ = ::RegisterWindowMessageW(L"TaskbarCreated");
 
     if (FAILED(::D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2dFactory_.GetAddressOf()))) {
@@ -123,10 +114,9 @@ bool VoidShellApp::Initialize() {
 
     WidgetManagerWindow::Callbacks cbs{};
     cbs.getWidgets = [this]() { return GetWidgetConfigs(); };
-    cbs.onAddWidget = [this](WidgetKind kind, ClockStyle style, MusicStyle musicStyle, const std::wstring& imagePath) {
-        return AddNewWidget(kind, style, musicStyle, imagePath);
+    cbs.onAddWidget = [this](WidgetKind kind, ClockStyle style, MusicStyle musicStyle) {
+        return AddNewWidget(kind, style, musicStyle);
     };
-    cbs.chooseImage = [this]() { return ChooseImageFile(); };
     cbs.onUpdateWidget = [this](const ClockConfig& cfg, bool sizeChanged) { UpdateWidgetConfig(cfg, sizeChanged); };
     cbs.onRemoveWidget = [this](std::uint32_t id) { RemoveWidget(id); };
     cbs.onRemoveAllWidgets = [this]() { RemoveAllWidgets(); };
@@ -185,39 +175,6 @@ int VoidShellApp::Run() {
     widgets_.clear();
     trayIcon_.Destroy();
     return static_cast<int>(msg.wParam);
-}
-
-std::wstring VoidShellApp::ChooseImageFile() {
-    Microsoft::WRL::ComPtr<IFileDialog> dialog;
-    if (FAILED(::CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(dialog.GetAddressOf())))) {
-        return {};
-    }
-
-    dialog->SetTitle(L"Seleccionar imagen");
-    const COMDLG_FILTERSPEC filters[] = {
-        { L"Imágenes", L"*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.tif;*.tiff" },
-        { L"Todos los archivos", L"*.*" }
-    };
-    dialog->SetFileTypes(2, filters);
-    dialog->SetFileTypeIndex(1);
-    dialog->SetOptions(FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
-
-    if (FAILED(dialog->Show(manager_ ? manager_->hwnd() : hostHwnd_))) {
-        return {};
-    }
-
-    Microsoft::WRL::ComPtr<IShellItem> item;
-    if (FAILED(dialog->GetResult(item.GetAddressOf())) || !item) {
-        return {};
-    }
-
-    PWSTR path = nullptr;
-    if (FAILED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) || path == nullptr) {
-        return {};
-    }
-    std::wstring result(path);
-    ::CoTaskMemFree(path);
-    return result;
 }
 
 void VoidShellApp::LoadInitialWidgets() {
@@ -354,36 +311,7 @@ bool VoidShellApp::SpawnWidget(const ClockConfig& config, bool resolveCollisions
 
     ActiveWidgetEntry entry{};
 
-    if (config.kind == WidgetKind::Image) {
-        auto image = std::make_unique<ImageWidget>(d2dFactory_.Get(), dwriteFactory_.Get(), config);
-        if (!image->Create(hInstance_, L"VoidShell_ImageWidget", wndTitle, initW, initH)) {
-            return false;
-        }
-        if (!desktopHost_.AnchorWidget(image->hwnd())) {
-            image->Destroy();
-            return false;
-        }
-        image->SetMoveCallback(onMove);
-        image->SetConfigChangedCallback([this](const ClockConfig& /*cfg*/) {
-            SaveConfig();
-            if (manager_ && manager_->IsVisible()) {
-                manager_->Refresh();
-            }
-        });
-        image->SetEditCallback([this, widgetId]() { OpenManager(widgetId); });
-        image->SetRemoveCallback([this, widgetId]() {
-            ::PostMessageW(hostHwnd_, WM_REMOVE_WIDGET_ASYNC, static_cast<WPARAM>(widgetId), 0);
-        });
-        image->SetForceResolveCallback([this]() {
-            grid_.RefreshMetrics();
-            RunUnifiedCollisionPass();
-        });
-        image->SetPresetCallback([this, widgetId](ClockSnapPreset preset) {
-            SnapWidget(widgetId, preset);
-        });
-        image->SetExitCallback([]() { ::PostQuitMessage(0); });
-        entry.image = std::move(image);
-    } else if (config.kind == WidgetKind::Music) {
+    if (config.kind == WidgetKind::Music) {
         auto music = std::make_unique<MusicWidget>(d2dFactory_.Get(), dwriteFactory_.Get(), config, &mediaMonitor_);
         if (!music->Create(hInstance_, L"VoidShell_MusicWidget", wndTitle, initW, initH)) {
             return false;
@@ -454,12 +382,7 @@ bool VoidShellApp::SpawnWidget(const ClockConfig& config, bool resolveCollisions
     return true;
 }
 
-std::uint32_t VoidShellApp::AddNewWidget(
-    WidgetKind kind,
-    ClockStyle initialStyle,
-    MusicStyle initialMusicStyle,
-    const std::wstring& imagePath
-) {
+std::uint32_t VoidShellApp::AddNewWidget(WidgetKind kind, ClockStyle initialStyle, MusicStyle initialMusicStyle) {
     if (!desktopHost_.IsAlive()) {
         if (!desktopHost_.Locate()) {
             ::MessageBoxW(
@@ -484,14 +407,7 @@ std::uint32_t VoidShellApp::AddNewWidget(
     cfg.id = nextWidgetId_++;
     cfg.kind = kind;
     wchar_t nameBuf[64]{};
-    if (kind == WidgetKind::Image) {
-        std::swprintf(nameBuf, 64, L"Imagen %u", cfg.id);
-        cfg.imagePath = imagePath;
-        cfg.opacity = 1.0f;
-        cfg.accentRgb = kAccentPalette[0].rgb;
-        cfg.gridCols = 2;
-        cfg.gridRows = 2;
-    } else if (kind == WidgetKind::Music) {
+    if (kind == WidgetKind::Music) {
         std::swprintf(nameBuf, 64, L"Música %u", cfg.id);
         cfg.musicStyle = initialMusicStyle;
         cfg.opacity = 0.92f;
@@ -701,7 +617,6 @@ void VoidShellApp::ShowTrayContextMenu() {
     ::SetMenuDefaultItem(menu, kTrayOpenManager, FALSE);
     ::AppendMenuW(menu, MF_STRING, kTrayAddClock, L"Agregar reloj");
     ::AppendMenuW(menu, MF_STRING, kTrayAddMusic, L"Agregar reproductor de música");
-    ::AppendMenuW(menu, MF_STRING, kTrayAddImage, L"Agregar imagen personalizada");
     ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     ::AppendMenuW(menu, MF_STRING | (widgets_.empty() ? MF_GRAYED : 0), kTrayResolveCollisions, L"Reubicar iconos colisionando");
     ::AppendMenuW(menu, MF_STRING | (widgets_.empty() ? MF_GRAYED : 0), kTrayRemoveAll, L"Quitar todos los widgets");
@@ -728,18 +643,11 @@ void VoidShellApp::ShowTrayContextMenu() {
         OpenManager();
         break;
     case kTrayAddClock:
-        AddNewWidget(WidgetKind::Clock, ClockStyle::Minimal, MusicStyle::ClassicDark, {});
+        AddNewWidget(WidgetKind::Clock, ClockStyle::Minimal, MusicStyle::ClassicDark);
         break;
     case kTrayAddMusic:
-        AddNewWidget(WidgetKind::Music, ClockStyle::Minimal, MusicStyle::ClassicDark, {});
+        AddNewWidget(WidgetKind::Music, ClockStyle::Minimal, MusicStyle::ClassicDark);
         break;
-    case kTrayAddImage: {
-        const std::wstring path = ChooseImageFile();
-        if (!path.empty()) {
-            AddNewWidget(WidgetKind::Image, ClockStyle::Minimal, MusicStyle::ClassicDark, path);
-        }
-        break;
-    }
     case kTrayResolveCollisions:
         grid_.RefreshMetrics();
         RunUnifiedCollisionPass();

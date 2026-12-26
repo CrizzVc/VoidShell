@@ -8,8 +8,7 @@ namespace voidshell {
 
 enum class WidgetKind : int {
     Clock = 0,
-    Music = 1,
-    Image = 2
+    Music = 1
 };
 
 enum class ClockStyle : int {
@@ -25,17 +24,11 @@ enum class MusicStyle : int {
 };
 
 inline constexpr const wchar_t* WidgetKindId(WidgetKind kind) noexcept {
-    switch (kind) {
-    case WidgetKind::Music: return L"music";
-    case WidgetKind::Image: return L"image";
-    default: return L"clock";
-    }
+    return kind == WidgetKind::Music ? L"music" : L"clock";
 }
 
 inline WidgetKind ParseWidgetKind(const std::wstring& value) noexcept {
-    if (value == L"music") return WidgetKind::Music;
-    if (value == L"image") return WidgetKind::Image;
-    return WidgetKind::Clock;
+    return value == L"music" ? WidgetKind::Music : WidgetKind::Clock;
 }
 
 struct AccentColor {
@@ -110,7 +103,6 @@ struct ClockConfig {
     bool showDate = true;
     bool blurArtBackground = false;
     bool hasSavedPosition = false;
-    std::wstring imagePath;
 };
 
 } // namespace voidshell
