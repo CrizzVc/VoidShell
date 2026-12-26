@@ -68,6 +68,7 @@ constexpr SizePreset kClockSizePresets[] = {
 };
 
 constexpr SizePreset kMusicSizePresets[] = {
+    { 5, 1, L"5×1" },
     { 3, 2, L"3×2" },
     { 4, 2, L"4×2" },
     { 5, 2, L"5×2" }
@@ -444,12 +445,15 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
         break;
     case HitKind::SizeOption: {
         auto [ok, cfg] = findSelected();
-        if (ok && callbacks_.onUpdateWidget && hit->value >= 0 && hit->value < 3) {
-            const auto& presets = (cfg.kind == WidgetKind::Music) ? kMusicSizePresets : kClockSizePresets;
-            cfg.gridCols = presets[hit->value].cols;
-            cfg.gridRows = presets[hit->value].rows;
-            callbacks_.onUpdateWidget(cfg, true);
-            Render();
+        if (ok && callbacks_.onUpdateWidget) {
+            const int maxIdx = (cfg.kind == WidgetKind::Music) ? 4 : 3;
+            if (hit->value >= 0 && hit->value < maxIdx) {
+                const auto& presets = (cfg.kind == WidgetKind::Music) ? kMusicSizePresets : kClockSizePresets;
+                cfg.gridCols = presets[hit->value].cols;
+                cfg.gridRows = presets[hit->value].rows;
+                callbacks_.onUpdateWidget(cfg, true);
+                Render();
+            }
         }
         break;
     }
@@ -1177,11 +1181,12 @@ void WidgetManagerWindow::DrawEditWidgetPage(
 
     // Size + Toggles
     y += 72.0f;
-    const auto& szPresets = isMusic ? kMusicSizePresets : kClockSizePresets;
+    const int szCount = isMusic ? 4 : 3;
+    const SizePreset* szPresets = isMusic ? kMusicSizePresets : kClockSizePresets;
     DrawTextStr(rt, L"TAMAÑO EN CUADRÍCULA", secFmt.Get(), D2D1::RectF(left, y, left + halfW, y + 18.0f), textSub.Get());
     const float pillGap = 10.0f;
-    const float szW = (halfW - pillGap * 2.0f) / 3.0f;
-    for (int i = 0; i < 3; ++i) {
+    const float szW = (halfW - pillGap * static_cast<float>(szCount - 1)) / static_cast<float>(szCount);
+    for (int i = 0; i < szCount; ++i) {
         const D2D1_RECT_F r = D2D1::RectF(left + i * (szW + pillGap), y + 24.0f, left + i * (szW + pillGap) + szW, y + 56.0f);
         const bool isActive = (selected.gridCols == szPresets[i].cols && selected.gridRows == szPresets[i].rows);
         const bool isHov = (hoveredKind_ == HitKind::SizeOption && hoveredValue_ == i);
