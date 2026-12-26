@@ -90,9 +90,9 @@ private:
         ImageFitOption,
         AccentSwatch,
         OpacitySlider,
-        SizeOption,
-        SizeColsOption,
-        SizeRowsOption,
+        SizeSlider,
+        SizeColsSlider,
+        SizeRowsSlider,
         Toggle24Hour,
         ToggleSeconds,
         ToggleDate,
@@ -134,6 +134,24 @@ private:
     void UpdateHover(D2D1_POINT_2F pt);
     void HandleClick(D2D1_POINT_2F pt);
     void ApplyOpacityAt(float dipX);
+    void ApplyDiscreteSliderAt(HitKind kind, float dipX);
+    void DrawDiscreteSlider(
+        ID2D1RenderTarget* rt,
+        const D2D1_RECT_F& area,
+        int minValue,
+        int maxValue,
+        int value,
+        const wchar_t* title,
+        const std::wstring& valueLabel,
+        const std::wstring& bubbleLabel,
+        ID2D1Brush* accentBrush,
+        ID2D1Brush* textMain,
+        ID2D1Brush* textSub,
+        IDWriteTextFormat* sectionFmt,
+        IDWriteTextFormat* valueFmt,
+        HitKind hitKind,
+        std::uint32_t widgetId
+    );
     void SetPage(Page page);
 
     const HitRegion* HitTest(D2D1_POINT_2F pt) const noexcept;
@@ -157,7 +175,14 @@ private:
     int hoveredValue_ = 0;
     bool trackingMouseLeave_ = false;
     bool draggingOpacity_ = false;
+    HitKind draggingSlider_ = HitKind::None;
     D2D1_RECT_F opacityTrackRect_{};
+    D2D1_RECT_F sizeTrackRect_{};
+    D2D1_RECT_F colsTrackRect_{};
+    D2D1_RECT_F rowsTrackRect_{};
+    int sizeTrackSteps_ = 0;
+    int colsTrackSteps_ = 0;
+    int rowsTrackSteps_ = 0;
 
     std::uint64_t previewArtVersion_ = 0;
     Microsoft::WRL::ComPtr<ID2D1Bitmap> previewArtBitmap_;

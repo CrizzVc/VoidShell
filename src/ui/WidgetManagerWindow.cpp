@@ -163,6 +163,8 @@ void WidgetManagerWindow::SetPage(Page page) {
         hoveredKind_ = HitKind::None;
         hoveredId_ = 0;
         hoveredValue_ = 0;
+        draggingOpacity_ = false;
+        draggingSlider_ = HitKind::None;
     }
 }
 
@@ -362,6 +364,154 @@ void WidgetManagerWindow::ApplyOpacityAt(float dipX) {
     Render();
 }
 
+void WidgetManagerWindow::ApplyDiscreteSliderAt(HitKind kind, float dipX) {
+    D2D1_RECT_F track{};
+    int steps = 0;
+    switch (kind) {
+    case HitKind::SizeSlider:
+        track = sizeTrackRect_;
+        steps = sizeTrackSteps_;
+        break;
+    case HitKind::SizeColsSlider:
+        track = colsTrackRect_;
+        steps = colsTrackSteps_;
+        break;
+    case HitKind::SizeRowsSlider:
+        track = rowsTrackRect_;
+        steps = rowsTrackSteps_;
+        break;
+    default:
+        return;
+    }
+    if (steps <= 1 || track.right <= track.left || !callbacks_.getWidgets || !callbacks_.onUpdateWidget) {
+        return;
+    }
+
+    const float t = std::clamp((dipX - track.left) / (track.right - track.left), 0.0f, 1.0f);
+    const int step = static_cast<int>(std::lround(t * static_cast<float>(steps - 1)));
+
+    for (auto cfg : callbacks_.getWidgets()) {
+        if (cfg.id != selectedId_) {
+            continue;
+        }
+        if (kind == HitKind::SizeSlider) {
+            if (cfg.kind != WidgetKind::Image) {
+                const bool isMusic = (cfg.kind == WidgetKind::Music);
+                const int presetCount = isMusic ? 4 : 3;
+                if (step < 0 || step >= presetCount) {
+                    return;
+                }
+                const auto& presets = isMusic ? kMusicSizePresets : kClockSizePresets;
+                if (cfg.gridCols == presets[step].cols && cfg.gridRows == presets[step].rows) {
+                    return;
+                }
+                cfg.gridCols = presets[step].cols;
+                cfg.gridRows = presets[step].rows;
+            }
+        } else if (kind == HitKind::SizeColsSlider) {
+            const int cols = std::clamp(kImageMinCells + step, kImageMinCells, kImageMaxCols);
+            if (cfg.gridCols == cols) {
+                return;
+            }
+            cfg.gridCols = cols;
+        } else if (kind == HitKind::SizeRowsSlider) {
+            const int rows = std::clamp(kImageMinCells + step, kImageMinCells, kImageMaxCells);
+            if (cfg.gridRows == rows) {
+                return;
+            }
+            cfg.gridRows = rows;
+        }
+        callbacks_.onUpdateWidget(cfg, true);
+        Render();
+        break;
+    }
+}
+
+void WidgetManagerWindow::DrawDiscreteSlider(
+    ID2D1RenderTarget* rt,
+    const D2D1_RECT_F& area,
+    int minValue,
+    int maxValue,
+    int value,
+    const wchar_t* title,
+    const std::wstring& valueLabel,
+    const std::wstring& bubbleLabel,
+    ID2D1Brush* accentBrush,
+    ID2D1Brush* textMain,
+    ID2D1Brush* textSub,
+    IDWriteTextFormat* sectionFmt,
+    IDWriteTextFormat* valueFmt,
+    HitKind hitKind,
+    std::uint32_t widgetId
+) {
+    const int steps = std::max(1, maxValue - minValue + 1);
+    const int current = std::clamp(value, minValue, maxValue);
+    const float frac = (steps > 1) ? static_cast<float>(current - minValue) / static_cast<float>(steps - 1) : 0.0f;
+    const bool isHov = (hoveredKind_ == hitKind);
+
+    DrawTextStr(rt, title, sectionFmt, D2D1::RectF(area.left, area.top, area.right, area.top + 18.0f), textSub);
+    DrawTextStr(rt, valueLabel, valueFmt, D2D1::RectF(area.left, area.top, area.right, area.top + 18.0f), isHov ? textMain : textSub);
+
+    const float x0 = area.left + 12.0f;
+    const float x1 = area.right - 12.0f;
+    const float cy = area.top + 54.0f;
+    const float thumbX = x0 + (x1 - x0) * frac;
+
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> inactiveBrush, bubbleTextBrush;
+    rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.14f), inactiveBrush.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.055f, 0.065f, 0.085f, 1.0f), bubbleTextBrush.GetAddressOf());
+
+    rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(x0, cy - 2.0f, x1, cy + 2.0f), 2.0f, 2.0f), inactiveBrush.Get());
+    if (thumbX > x0 + 0.5f) {
+        rt->FillRoundedRectangle(
+            D2D1::RoundedRect(D2D1::RectF(x0, cy - 2.0f, thumbX, cy + 2.0f), 2.0f, 2.0f),
+            accentBrush
+        );
+    }
+
+    // Marcas discretas de cada posición
+    for (int i = 0; i < steps; ++i) {
+        const float tx = x0 + (x1 - x0) * ((steps > 1) ? static_cast<float>(i) / static_cast<float>(steps - 1) : 0.0f);
+        rt->FillEllipse(
+            D2D1::Ellipse(D2D1::Point2F(tx, cy), i <= current ? 2.6f : 2.0f, i <= current ? 2.6f : 2.0f),
+            i <= current ? accentBrush : inactiveBrush.Get()
+        );
+    }
+
+    // Etiqueta flotante con el valor actual
+    auto bubbleFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_BOLD, 10.5f, DWRITE_TEXT_ALIGNMENT_CENTER);
+    const float bubbleW = std::max(34.0f, static_cast<float>(bubbleLabel.size()) * 7.5f + 14.0f);
+    const float bubbleL = std::clamp(thumbX - bubbleW * 0.5f, area.left, area.right - bubbleW);
+    const D2D1_RECT_F bubble = D2D1::RectF(bubbleL, cy - 34.0f, bubbleL + bubbleW, cy - 14.0f);
+    rt->FillRoundedRectangle(D2D1::RoundedRect(bubble, 6.0f, 6.0f), accentBrush);
+    DrawTextStr(rt, bubbleLabel, bubbleFmt.Get(), bubble, bubbleTextBrush.Get());
+
+    // Pulgar
+    const float thumbR = isHov ? 9.5f : 8.5f;
+    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(thumbX, cy), thumbR, thumbR), accentBrush);
+    rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(thumbX, cy), thumbR, thumbR), inactiveBrush.Get(), 1.0f);
+
+    const D2D1_RECT_F hitRect = D2D1::RectF(area.left, area.top + 20.0f, area.right, area.top + 68.0f);
+    hitRegions_.push_back({ hitRect, hitKind, widgetId, current });
+
+    switch (hitKind) {
+    case HitKind::SizeSlider:
+        sizeTrackRect_ = D2D1::RectF(x0, hitRect.top, x1, hitRect.bottom);
+        sizeTrackSteps_ = steps;
+        break;
+    case HitKind::SizeColsSlider:
+        colsTrackRect_ = D2D1::RectF(x0, hitRect.top, x1, hitRect.bottom);
+        colsTrackSteps_ = steps;
+        break;
+    case HitKind::SizeRowsSlider:
+        rowsTrackRect_ = D2D1::RectF(x0, hitRect.top, x1, hitRect.bottom);
+        rowsTrackSteps_ = steps;
+        break;
+    default:
+        break;
+    }
+}
+
 void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
     const HitRegion* hit = HitTest(pt);
     if (hit == nullptr) {
@@ -504,38 +654,11 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
     case HitKind::OpacitySlider:
         ApplyOpacityAt(pt.x);
         break;
-    case HitKind::SizeOption: {
-        auto [ok, cfg] = findSelected();
-        if (ok && callbacks_.onUpdateWidget) {
-            const int maxIdx = (cfg.kind == WidgetKind::Music) ? 4 : 3;
-            if (hit->value >= 0 && hit->value < maxIdx) {
-                const auto& presets = (cfg.kind == WidgetKind::Music) ? kMusicSizePresets : kClockSizePresets;
-                cfg.gridCols = presets[hit->value].cols;
-                cfg.gridRows = presets[hit->value].rows;
-                callbacks_.onUpdateWidget(cfg, true);
-                Render();
-            }
-        }
+    case HitKind::SizeSlider:
+    case HitKind::SizeColsSlider:
+    case HitKind::SizeRowsSlider:
+        ApplyDiscreteSliderAt(hit->kind, pt.x);
         break;
-    }
-    case HitKind::SizeColsOption: {
-        auto [ok, cfg] = findSelected();
-        if (ok && cfg.kind == WidgetKind::Image && callbacks_.onUpdateWidget) {
-            cfg.gridCols = std::clamp(hit->value, kImageMinCells, kImageMaxCols);
-            callbacks_.onUpdateWidget(cfg, true);
-            Render();
-        }
-        break;
-    }
-    case HitKind::SizeRowsOption: {
-        auto [ok, cfg] = findSelected();
-        if (ok && cfg.kind == WidgetKind::Image && callbacks_.onUpdateWidget) {
-            cfg.gridRows = std::clamp(hit->value, kImageMinCells, kImageMaxCells);
-            callbacks_.onUpdateWidget(cfg, true);
-            Render();
-        }
-        break;
-    }
     case HitKind::Toggle24Hour: {
         auto [ok, cfg] = findSelected();
         if (ok && callbacks_.onUpdateWidget) {
@@ -1380,57 +1503,48 @@ void WidgetManagerWindow::DrawEditWidgetPage(
     rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, (opacityTrackRect_.top + opacityTrackRect_.bottom) * 0.5f), 8.0f, 8.0f), textMain.Get());
     hitRegions_.push_back({ D2D1::RectF(opacityTrackRect_.left - 6.0f, opacityTrackRect_.top - 12.0f, opacityTrackRect_.right + 6.0f, opacityTrackRect_.bottom + 12.0f), HitKind::OpacitySlider, selected.id, 0 });
 
-    // Size + Toggles
+    // Tamaño (sliders discretos) + Opciones
     y += 72.0f;
     if (isImage) {
-        constexpr int kColCount = kImageMaxCols - kImageMinCells + 1;
-        constexpr int kRowCount = kImageMaxCells - kImageMinCells + 1;
-        const float colGap = 5.0f;
-        const float pillGap = 10.0f;
-        const float colW = (halfW - colGap * (kColCount - 1)) / static_cast<float>(kColCount);
-        const float rowW = (halfW - pillGap * (kRowCount - 1)) / static_cast<float>(kRowCount);
-        DrawTextStr(rt, L"COLUMNAS (2–10)", secFmt.Get(), D2D1::RectF(left, y, left + halfW, y + 18.0f), textSub.Get());
-        DrawTextStr(rt, L"FILAS (2–4)", secFmt.Get(), D2D1::RectF(opLeft, y, right, y + 18.0f), textSub.Get());
-
-        for (int cols = kImageMinCells; cols <= kImageMaxCols; ++cols) {
-            wchar_t label[4]{};
-            std::swprintf(label, 4, L"%d", cols);
-            const float cx = left + (cols - kImageMinCells) * (colW + colGap);
-            const D2D1_RECT_F colsR = D2D1::RectF(cx, y + 24.0f, cx + colW, y + 56.0f);
-            const bool colsActive = (selected.gridCols == cols);
-            const bool colsHov = (hoveredKind_ == HitKind::SizeColsOption && hoveredValue_ == cols);
-            rt->FillRoundedRectangle(D2D1::RoundedRect(colsR, 8.0f, 8.0f), colsHov ? cardHov.Get() : cardBg.Get());
-            rt->DrawRoundedRectangle(D2D1::RoundedRect(colsR, 8.0f, 8.0f), colsActive ? accent.Get() : border.Get(), colsActive ? 1.5f : 1.0f);
-            DrawTextStr(rt, label, lblFmt.Get(), colsR, colsActive ? textMain.Get() : textSub.Get());
-            hitRegions_.push_back({ colsR, HitKind::SizeColsOption, selected.id, cols });
-        }
-        for (int rows = kImageMinCells; rows <= kImageMaxCells; ++rows) {
-            wchar_t label[4]{};
-            std::swprintf(label, 4, L"%d", rows);
-            const float rx = opLeft + (rows - kImageMinCells) * (rowW + pillGap);
-            const D2D1_RECT_F rowsR = D2D1::RectF(rx, y + 24.0f, rx + rowW, y + 56.0f);
-            const bool rowsActive = (selected.gridRows == rows);
-            const bool rowsHov = (hoveredKind_ == HitKind::SizeRowsOption && hoveredValue_ == rows);
-            rt->FillRoundedRectangle(D2D1::RoundedRect(rowsR, 8.0f, 8.0f), rowsHov ? cardHov.Get() : cardBg.Get());
-            rt->DrawRoundedRectangle(D2D1::RoundedRect(rowsR, 8.0f, 8.0f), rowsActive ? accent.Get() : border.Get(), rowsActive ? 1.5f : 1.0f);
-            DrawTextStr(rt, label, lblFmt.Get(), rowsR, rowsActive ? textMain.Get() : textSub.Get());
-            hitRegions_.push_back({ rowsR, HitKind::SizeRowsOption, selected.id, rows });
-        }
+        wchar_t colsVal[48], rowsVal[48], colsBubble[8], rowsBubble[8];
+        std::swprintf(colsVal, 48, L"%d columnas", selected.gridCols);
+        std::swprintf(rowsVal, 48, L"%d filas", selected.gridRows);
+        std::swprintf(colsBubble, 8, L"%d", selected.gridCols);
+        std::swprintf(rowsBubble, 8, L"%d", selected.gridRows);
+        DrawDiscreteSlider(
+            rt, D2D1::RectF(left, y, left + halfW, y + 68.0f),
+            kImageMinCells, kImageMaxCols, selected.gridCols,
+            L"COLUMNAS (2–10)", colsVal, colsBubble,
+            accent.Get(), textMain.Get(), textSub.Get(), secFmt.Get(), valFmt.Get(),
+            HitKind::SizeColsSlider, selected.id
+        );
+        DrawDiscreteSlider(
+            rt, D2D1::RectF(opLeft, y, right, y + 68.0f),
+            kImageMinCells, kImageMaxCells, selected.gridRows,
+            L"FILAS (2–4)", rowsVal, rowsBubble,
+            accent.Get(), textMain.Get(), textSub.Get(), secFmt.Get(), valFmt.Get(),
+            HitKind::SizeRowsSlider, selected.id
+        );
     } else {
+        constexpr float pillGap = 10.0f;
         const int szCount = isMusic ? 4 : 3;
         const SizePreset* szPresets = isMusic ? kMusicSizePresets : kClockSizePresets;
-        DrawTextStr(rt, L"TAMAÑO EN CUADRÍCULA", secFmt.Get(), D2D1::RectF(left, y, left + halfW, y + 18.0f), textSub.Get());
-        const float pillGap = 10.0f;
-        const float szW = (halfW - pillGap * static_cast<float>(szCount - 1)) / static_cast<float>(szCount);
+        int activeIdx = 0;
         for (int i = 0; i < szCount; ++i) {
-            const D2D1_RECT_F r = D2D1::RectF(left + i * (szW + pillGap), y + 24.0f, left + i * (szW + pillGap) + szW, y + 56.0f);
-            const bool isActive = (selected.gridCols == szPresets[i].cols && selected.gridRows == szPresets[i].rows);
-            const bool isHov = (hoveredKind_ == HitKind::SizeOption && hoveredValue_ == i);
-            rt->FillRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), isHov ? cardHov.Get() : cardBg.Get());
-            rt->DrawRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), isActive ? accent.Get() : border.Get(), isActive ? 1.5f : 1.0f);
-            DrawTextStr(rt, szPresets[i].label, lblFmt.Get(), r, isActive ? textMain.Get() : textSub.Get());
-            hitRegions_.push_back({ r, HitKind::SizeOption, selected.id, i });
+            if (szPresets[i].cols == selected.gridCols && szPresets[i].rows == selected.gridRows) {
+                activeIdx = i;
+                break;
+            }
         }
+        wchar_t sizeLabel[32]{};
+        std::swprintf(sizeLabel, 32, L"%d×%d", selected.gridCols, selected.gridRows);
+        DrawDiscreteSlider(
+            rt, D2D1::RectF(left, y, left + halfW, y + 68.0f),
+            0, szCount - 1, activeIdx,
+            L"TAMAÑO EN CUADRÍCULA", sizeLabel, sizeLabel,
+            accent.Get(), textMain.Get(), textSub.Get(), secFmt.Get(), valFmt.Get(),
+            HitKind::SizeSlider, selected.id
+        );
 
         if (!isMusic) {
             DrawTextStr(rt, L"OPCIONES", secFmt.Get(), D2D1::RectF(opLeft, y, right, y + 18.0f), textSub.Get());
@@ -1638,6 +1752,8 @@ LRESULT WidgetManagerWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
         const D2D1_POINT_2F pt = PixelsToDips(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
         if (draggingOpacity_) {
             ApplyOpacityAt(pt.x);
+        } else if (draggingSlider_ != HitKind::None) {
+            ApplyDiscreteSliderAt(draggingSlider_, pt.x);
         } else {
             UpdateHover(pt);
         }
@@ -1661,6 +1777,12 @@ LRESULT WidgetManagerWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             draggingOpacity_ = true;
             ::SetCapture(hwnd_);
             ApplyOpacityAt(pt.x);
+        } else if (hit != nullptr && (hit->kind == HitKind::SizeSlider ||
+                                       hit->kind == HitKind::SizeColsSlider ||
+                                       hit->kind == HitKind::SizeRowsSlider)) {
+            draggingSlider_ = hit->kind;
+            ::SetCapture(hwnd_);
+            ApplyDiscreteSliderAt(hit->kind, pt.x);
         } else {
             HandleClick(pt);
         }
@@ -1668,8 +1790,9 @@ LRESULT WidgetManagerWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
     }
 
     case WM_LBUTTONUP:
-        if (draggingOpacity_) {
+        if (draggingOpacity_ || draggingSlider_ != HitKind::None) {
             draggingOpacity_ = false;
+            draggingSlider_ = HitKind::None;
             if (::GetCapture() == hwnd_) {
                 ::ReleaseCapture();
             }
@@ -1678,6 +1801,7 @@ LRESULT WidgetManagerWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
 
     case WM_CAPTURECHANGED:
         draggingOpacity_ = false;
+        draggingSlider_ = HitKind::None;
         return 0;
 
     case WM_CLOSE:
