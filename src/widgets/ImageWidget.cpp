@@ -349,7 +349,9 @@ void ImageWidget::DrawImageCard(
     rt->CreateSolidColorBrush(D2D1::ColorF(0.98f, 0.75f, 0.20f, 0.94f), warnBrush.GetAddressOf());
 
     rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-    rt->FillRoundedRectangle(card, bgBrush.Get());
+    if (config.showBackground) {
+        rt->FillRoundedRectangle(card, bgBrush.Get());
+    }
 
     Microsoft::WRL::ComPtr<ID2D1Factory> factory;
     rt->GetFactory(factory.GetAddressOf());
@@ -415,7 +417,9 @@ void ImageWidget::DrawImageCard(
         rt->PopLayer();
     }
 
-    rt->DrawRoundedRectangle(card, borderBrush.Get(), dragging ? 1.8f : (hovered ? 1.4f : 1.0f));
+    if (config.showBorder) {
+        rt->DrawRoundedRectangle(card, borderBrush.Get(), dragging ? 1.8f : (hovered ? 1.4f : 1.0f));
+    }
     if (autoArrangeWarning) {
         rt->FillEllipse(
             D2D1::Ellipse(D2D1::Point2F(card.rect.right - pad * 1.8f, card.rect.bottom - pad * 1.8f), 3.5f, 3.5f),

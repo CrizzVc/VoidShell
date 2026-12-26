@@ -143,6 +143,8 @@ struct ClockConfig {
     bool use24Hour = true;
     bool showSeconds = true;
     bool showDate = true;
+    bool showBorder = true;
+    bool showBackground = true;
     bool blurArtBackground = false;
     bool hasSavedPosition = false;
     std::wstring imagePath;

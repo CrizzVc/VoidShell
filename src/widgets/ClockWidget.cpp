@@ -261,8 +261,12 @@ void ClockWidget::DrawClockCard(
     rt->CreateSolidColorBrush(D2D1::ColorF(0.98f, 0.75f, 0.20f, 0.94f), warnBrush.GetAddressOf());
 
     rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
-    rt->FillRoundedRectangle(card, bgBrush.Get());
-    rt->DrawRoundedRectangle(card, borderBrush.Get(), (dragging || config.style == ClockStyle::Neon) ? 1.5f : 1.0f);
+    if (config.showBackground) {
+        rt->FillRoundedRectangle(card, bgBrush.Get());
+    }
+    if (config.showBorder) {
+        rt->DrawRoundedRectangle(card, borderBrush.Get(), (dragging || config.style == ClockStyle::Neon) ? 1.5f : 1.0f);
+    }
 
     Microsoft::WRL::ComPtr<ID2D1Factory> factory;
     rt->GetFactory(factory.GetAddressOf());

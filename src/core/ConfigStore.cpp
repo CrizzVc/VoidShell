@@ -168,6 +168,10 @@ bool ConfigStore::Load(std::vector<ClockConfig>& outWidgets, std::uint32_t& outN
                 current.showSeconds = (val == "1" || val == "true");
             } else if (key == "show_date") {
                 current.showDate = (val == "1" || val == "true");
+            } else if (key == "show_border") {
+                current.showBorder = (val == "1" || val == "true");
+            } else if (key == "show_background") {
+                current.showBackground = (val == "1" || val == "true");
             } else if (key == "image_path") {
                 current.imagePath = Utf8ToWide(val);
             } else if (key == "image_fit") {
@@ -219,6 +223,8 @@ bool ConfigStore::Save(const std::vector<ClockConfig>& widgets, std::uint32_t ne
         out << "use_24h=" << (w.use24Hour ? 1 : 0) << "\n";
         out << "show_seconds=" << (w.showSeconds ? 1 : 0) << "\n";
         out << "show_date=" << (w.showDate ? 1 : 0) << "\n";
+        out << "show_border=" << (w.showBorder ? 1 : 0) << "\n";
+        out << "show_background=" << (w.showBackground ? 1 : 0) << "\n";
         if (w.kind == WidgetKind::Image) {
             out << "image_path=" << WideToUtf8(w.imagePath) << "\n";
             out << "image_fit=" << WideToUtf8(ImageFitId(w.imageFit)) << "\n";

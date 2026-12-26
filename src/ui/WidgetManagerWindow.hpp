@@ -96,6 +96,8 @@ private:
         Toggle24Hour,
         ToggleSeconds,
         ToggleDate,
+        ToggleShowBorder,
+        ToggleShowBackground,
         ToggleBlurBg,
         SnapPreset,
         RemoveSelected,

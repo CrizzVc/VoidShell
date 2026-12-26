@@ -686,6 +686,24 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
         }
         break;
     }
+    case HitKind::ToggleShowBorder: {
+        auto [ok, cfg] = findSelected();
+        if (ok && callbacks_.onUpdateWidget) {
+            cfg.showBorder = !cfg.showBorder;
+            callbacks_.onUpdateWidget(cfg, false);
+            Render();
+        }
+        break;
+    }
+    case HitKind::ToggleShowBackground: {
+        auto [ok, cfg] = findSelected();
+        if (ok && callbacks_.onUpdateWidget) {
+            cfg.showBackground = !cfg.showBackground;
+            callbacks_.onUpdateWidget(cfg, false);
+            Render();
+        }
+        break;
+    }
     case HitKind::ToggleBlurBg: {
         auto [ok, cfg] = findSelected();
         if (ok && callbacks_.onUpdateWidget) {
@@ -1381,16 +1399,30 @@ void WidgetManagerWindow::DrawEditWidgetPage(
         }
 
         const float fitY = y + 62.0f;
-        const float fitW = (contentW - gap * 2.0f) / 3.0f;
-        for (int i = 0; i < 3; ++i) {
+        constexpr float fitGap = 8.0f;
+        const float fitW = (contentW - fitGap * 4.0f) / 5.0f;
+        const wchar_t* labels[] = {
+            L"Cubrir", L"Contener", L"Estirar",
+            selected.showBorder ? L"Borde: Sí" : L"Borde: No",
+            selected.showBackground ? L"Fondo: Sí" : L"Fondo: No"
+        };
+        for (int i = 0; i < 5; ++i) {
+            const bool isFitOption = i < 3;
             const auto fit = static_cast<ImageFit>(i);
-            const bool isActive = (selected.imageFit == fit);
-            const bool isHov = (hoveredKind_ == HitKind::ImageFitOption && hoveredValue_ == i);
-            const D2D1_RECT_F r = D2D1::RectF(left + i * (fitW + gap), fitY, left + i * (fitW + gap) + fitW, fitY + 32.0f);
+            const bool isActive = isFitOption
+                ? (selected.imageFit == fit)
+                : (i == 3 ? selected.showBorder : selected.showBackground);
+            const HitKind hitKind = isFitOption
+                ? HitKind::ImageFitOption
+                : (i == 3 ? HitKind::ToggleShowBorder : HitKind::ToggleShowBackground);
+            const bool isHov = isFitOption
+                ? (hoveredKind_ == hitKind && hoveredValue_ == i)
+                : (hoveredKind_ == hitKind);
+            const D2D1_RECT_F r = D2D1::RectF(left + i * (fitW + fitGap), fitY, left + i * (fitW + fitGap) + fitW, fitY + 32.0f);
             rt->FillRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), isHov ? cardHov.Get() : cardBg.Get());
             rt->DrawRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), isActive ? accent.Get() : border.Get(), isActive ? 1.5f : 1.0f);
-            DrawTextStr(rt, ImageFitName(fit), lblFmt.Get(), r, isActive ? textMain.Get() : textSub.Get());
-            hitRegions_.push_back({ r, HitKind::ImageFitOption, selected.id, i });
+            DrawTextStr(rt, labels[i], lblFmt.Get(), r, isActive ? textMain.Get() : textSub.Get());
+            hitRegions_.push_back({ r, hitKind, selected.id, isFitOption ? i : 0 });
         }
         y += 124.0f;
     } else if (isMusic) {
@@ -1504,7 +1536,7 @@ void WidgetManagerWindow::DrawEditWidgetPage(
     hitRegions_.push_back({ D2D1::RectF(opacityTrackRect_.left - 6.0f, opacityTrackRect_.top - 12.0f, opacityTrackRect_.right + 6.0f, opacityTrackRect_.bottom + 12.0f), HitKind::OpacitySlider, selected.id, 0 });
 
     // Tamaño (sliders discretos) + Opciones
-    y += 72.0f;
+    y += 64.0f;
     if (isImage) {
         wchar_t colsVal[48], rowsVal[48], colsBubble[8], rowsBubble[8];
         std::swprintf(colsVal, 48, L"%d columnas", selected.gridCols);
@@ -1526,7 +1558,6 @@ void WidgetManagerWindow::DrawEditWidgetPage(
             HitKind::SizeRowsSlider, selected.id
         );
     } else {
-        constexpr float pillGap = 10.0f;
         const int szCount = isMusic ? 4 : 3;
         const SizePreset* szPresets = isMusic ? kMusicSizePresets : kClockSizePresets;
         int activeIdx = 0;
@@ -1553,14 +1584,24 @@ void WidgetManagerWindow::DrawEditWidgetPage(
                 const wchar_t* label;
                 bool on;
             };
-            const ToggleItem toggles[3] = {
-                { HitKind::Toggle24Hour,  L"24 h",     selected.use24Hour },
-                { HitKind::ToggleSeconds, L"Segundos", selected.showSeconds },
-                { HitKind::ToggleDate,    L"Fecha",    selected.showDate }
+            const ToggleItem toggles[5] = {
+                { HitKind::Toggle24Hour,         L"24 h",     selected.use24Hour },
+                { HitKind::ToggleSeconds,        L"Segundos", selected.showSeconds },
+                { HitKind::ToggleDate,           L"Fecha",    selected.showDate },
+                { HitKind::ToggleShowBorder,     L"Borde",    selected.showBorder },
+                { HitKind::ToggleShowBackground, L"Fondo",    selected.showBackground }
             };
-            const float tgW = (halfW - pillGap * 2.0f) / 3.0f;
-            for (int i = 0; i < 3; ++i) {
-                const D2D1_RECT_F r = D2D1::RectF(opLeft + i * (tgW + pillGap), y + 24.0f, opLeft + i * (tgW + pillGap) + tgW, y + 56.0f);
+            const float tgGap = 8.0f;
+            const float firstRowW = (halfW - tgGap * 2.0f) / 3.0f;
+            const float secondRowW = (halfW - tgGap) / 2.0f;
+            for (int i = 0; i < 5; ++i) {
+                const bool firstRow = i < 3;
+                const float tgW = firstRow ? firstRowW : secondRowW;
+                const float x = firstRow
+                    ? opLeft + i * (tgW + tgGap)
+                    : opLeft + (i - 3) * (tgW + tgGap);
+                const float top = y + (firstRow ? 22.0f : 54.0f);
+                const D2D1_RECT_F r = D2D1::RectF(x, top, x + tgW, top + 28.0f);
                 const bool isHov = (hoveredKind_ == toggles[i].kind);
                 rt->FillRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), isHov ? cardHov.Get() : cardBg.Get());
                 rt->DrawRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), toggles[i].on ? accent.Get() : border.Get(), toggles[i].on ? 1.5f : 1.0f);
