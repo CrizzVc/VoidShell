@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <vector>
 
 #include "widgets/ClockConfig.hpp"
@@ -14,15 +15,36 @@
 
 namespace voidshell {
 
+struct ManagerDiagnostics {
+    std::wstring hostClass;
+    int cellWidth = 0;
+    int cellHeight = 0;
+    int iconCount = 0;
+    bool autoArrangeEnabled = false;
+    std::wstring configPath;
+};
+
 class WidgetManagerWindow {
 public:
+    enum class Page {
+        Home,
+        ActiveWidgets,
+        EditWidget,
+        Settings
+    };
+
     struct Callbacks {
         std::function<std::vector<ClockConfig>()> getWidgets;
-        std::function<void(ClockStyle initialStyle)> onAddWidget;
+        std::function<std::uint32_t(ClockStyle initialStyle)> onAddWidget;
         std::function<void(const ClockConfig& updated, bool sizeChanged)> onUpdateWidget;
         std::function<void(std::uint32_t id)> onRemoveWidget;
+        std::function<void()> onRemoveAllWidgets;
         std::function<void(std::uint32_t id, ClockSnapPreset preset)> onSnapWidget;
+        std::function<void()> onResolveCollisions;
+        std::function<void()> onOpenConfigFolder;
+        std::function<void()> onExitApp;
         std::function<SIZE()> getCellSize;
+        std::function<ManagerDiagnostics()> getDiagnostics;
     };
 
     WidgetManagerWindow(ID2D1Factory* d2dFactory, IDWriteFactory* dwriteFactory, Callbacks callbacks);
@@ -34,6 +56,7 @@ public:
     bool Create(HINSTANCE hInstance);
     void Destroy() noexcept;
 
+    // If selectWidgetId != 0, navigates straight to EditWidget for that widget; otherwise opens Home (or keeps current).
     void Show(std::uint32_t selectWidgetId = 0);
     void Hide() const noexcept;
     void Refresh(std::uint32_t selectWidgetId = 0);
@@ -43,9 +66,14 @@ public:
 private:
     enum class HitKind {
         None,
-        AddDefault,
+        NavHome,
+        NavActiveWidgets,
+        NavSettings,
+        GoActiveWidgets,
+        GoHome,
+        BackToActive,
         AddWithStyle,
-        SelectWidget,
+        OpenEditWidget,
         DeleteWidget,
         StyleOption,
         AccentSwatch,
@@ -55,7 +83,11 @@ private:
         ToggleSeconds,
         ToggleDate,
         SnapPreset,
-        RemoveSelected
+        RemoveSelected,
+        ResolveCollisions,
+        RemoveAllWidgets,
+        OpenConfigFolder,
+        ExitApp
     };
 
     struct HitRegion {
@@ -72,14 +104,21 @@ private:
     void ReleaseRenderTarget() noexcept;
     void Render();
 
-    void DrawSidebar(ID2D1HwndRenderTarget* rt, float w, float h, const std::vector<ClockConfig>& widgets, const ClockTimeSnapshot& time);
-    void DrawInspector(ID2D1HwndRenderTarget* rt, float x0, float w, float h, const ClockConfig& selected, const ClockTimeSnapshot& time);
-    void DrawEmptyState(ID2D1HwndRenderTarget* rt, float x0, float w, float h, const ClockTimeSnapshot& time);
+    void DrawSidebar(ID2D1HwndRenderTarget* rt, float w, float h, std::size_t activeCount);
+    void DrawHomePage(ID2D1HwndRenderTarget* rt, float x0, float w, float h, const ClockTimeSnapshot& time);
+    void DrawActiveWidgetsPage(ID2D1HwndRenderTarget* rt, float x0, float w, float h, const std::vector<ClockConfig>& widgets, const ClockTimeSnapshot& time);
+    void DrawEditWidgetPage(ID2D1HwndRenderTarget* rt, float x0, float w, float h, const ClockConfig& selected, const ClockTimeSnapshot& time);
+    void DrawSettingsPage(ID2D1HwndRenderTarget* rt, float x0, float w, float h, std::size_t activeCount);
+
+    void DrawHomeIcon(ID2D1RenderTarget* rt, float cx, float cy, ID2D1Brush* brush);
+    void DrawGridIcon(ID2D1RenderTarget* rt, float cx, float cy, ID2D1Brush* brush);
+    void DrawSettingsIcon(ID2D1RenderTarget* rt, float cx, float cy, ID2D1Brush* brush);
 
     D2D1_POINT_2F PixelsToDips(int px, int py) const noexcept;
     void UpdateHover(D2D1_POINT_2F pt);
     void HandleClick(D2D1_POINT_2F pt);
     void ApplyOpacityAt(float dipX);
+    void SetPage(Page page);
 
     const HitRegion* HitTest(D2D1_POINT_2F pt) const noexcept;
     static bool PtInRectF(const D2D1_RECT_F& r, D2D1_POINT_2F pt) noexcept;
@@ -91,7 +130,11 @@ private:
     Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> rt_;
     HWND hwnd_ = nullptr;
 
+    Page page_ = Page::Home;
     std::uint32_t selectedId_ = 0;
+    float scrollY_ = 0.0f;
+    float maxScrollY_ = 0.0f;
+
     std::vector<HitRegion> hitRegions_;
     HitKind hoveredKind_ = HitKind::None;
     std::uint32_t hoveredId_ = 0;

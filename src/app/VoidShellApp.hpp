@@ -46,7 +46,7 @@ private:
 
     CellCoord ComputePresetCell(ClockSnapPreset preset, int cols, int rows) const noexcept;
     bool SpawnWidget(const ClockConfig& config, bool resolveCollisions);
-    void AddNewWidget(ClockStyle initialStyle);
+    std::uint32_t AddNewWidget(ClockStyle initialStyle);
     void UpdateWidgetConfig(const ClockConfig& updated, bool sizeChanged);
     void RemoveWidget(std::uint32_t id);
     void RemoveAllWidgets();

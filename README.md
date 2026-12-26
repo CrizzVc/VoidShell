@@ -10,11 +10,10 @@ Aplicación nativa para Windows (**C++20 + Direct2D/DirectWrite + Win32 API**) q
    - Click izquierdo / doble click en el icono de bandeja abre el **Gestor de widgets**.
    - Click derecho ofrece acceso rápido a: *Abrir gestor*, *Agregar reloj*, *Reubicar iconos colisionando*, *Quitar todos los widgets* y *Salir*.
 2. **Gestor de widgets (`src/ui/WidgetManagerWindow.*`)**
-   - Interfaz oscura renderizada con Direct2D/DirectWrite que muestra la lista de widgets activos (y estado vacío con catálogo visual si no hay ninguno).
-   - **Vista previa en vivo** compartiendo el mismo renderizador `ClockWidget::DrawClockCard(...)` que el escritorio.
-   - Permite **agregar**, **editar en tiempo real** y **quitar** widgets:
-     - **4 estilos de reloj:** `Minimal`, `Analógico`, `Split` y `Anillo`.
-     - **6 colores de acento**, control deslizante de **opacidad**, tamaño en cuadrícula (`2×2`, `3×2`, `4×2`), opciones (`24 h`, `Segundos`, `Fecha`) y posiciones rápidas.
+   - Navegación lateral con **`Home`**, **`Active Widgets`** (con contador de activos) y **`Settings`**.
+   - **`Home`:** sección **Wallpapers** (fila de tarjetas grises placeholder) y sección **Widgets** (cuadrícula con los 4 diseños disponibles de reloj: `Minimal`, `Analógico`, `Split` y `Anillo`). Hacer click en uno lo agrega al escritorio y abre su vista de edición.
+   - **`Active Widgets`:** cuadrícula con todos los widgets activos en el escritorio; al presionar cualquiera se abre su vista de edición con vista previa en vivo (`ClockWidget::DrawClockCard(...)`), selector de estilo, color de acento (6 tonos), slider de opacidad (`25%–96%`), tamaño (`2×2`, `3×2`, `4×2`), opciones (`24 h`, `Segundos`, `Fecha`), posiciones rápidas y botón para quitarlo.
+   - **`Settings`:** información del escritorio/cuadrícula (`SHELLDLL_DefView`, tamaño de celda, iconos detectados, `AutoArrange`), acciones rápidas (*Reubicar iconos colisionando*, *Abrir carpeta de configuración*, *Quitar todos los widgets*, *Salir*).
    - Al cerrar el gestor (`X`), la ventana se oculta y la app continúa ejecutándose en la bandeja.
 3. **Anclaje y colisiones (`src/core/DesktopHost.*`, `src/core/IconGridManager.*`, `src/core/WinEventWatcher.*`)**
    - Localiza `SHELLDLL_DefView` (`Progman` o `WorkerW`) y su hijo `SysListView32` (`FolderView`) y ancla cada widget con `SetParent(hwndWidget, hwndDefView)` para sobrevivir a `Win + D`.

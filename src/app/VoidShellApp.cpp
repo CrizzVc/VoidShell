@@ -1,7 +1,10 @@
 #include "app/VoidShellApp.hpp"
 
+#include <shellapi.h>
+
 #include <algorithm>
 #include <cstdio>
+#include <filesystem>
 #include <string>
 
 #include "core/ConfigStore.hpp"
@@ -104,12 +107,38 @@ bool VoidShellApp::Initialize() {
 
     WidgetManagerWindow::Callbacks cbs{};
     cbs.getWidgets = [this]() { return GetWidgetConfigs(); };
-    cbs.onAddWidget = [this](ClockStyle style) { AddNewWidget(style); };
+    cbs.onAddWidget = [this](ClockStyle style) { return AddNewWidget(style); };
     cbs.onUpdateWidget = [this](const ClockConfig& cfg, bool sizeChanged) { UpdateWidgetConfig(cfg, sizeChanged); };
     cbs.onRemoveWidget = [this](std::uint32_t id) { RemoveWidget(id); };
+    cbs.onRemoveAllWidgets = [this]() { RemoveAllWidgets(); };
     cbs.onSnapWidget = [this](std::uint32_t id, ClockSnapPreset preset) { SnapWidget(id, preset); };
+    cbs.onResolveCollisions = [this]() {
+        grid_.RefreshMetrics();
+        RunUnifiedCollisionPass();
+    };
+    cbs.onOpenConfigFolder = []() {
+        const std::filesystem::path dir = std::filesystem::path(ConfigStore::GetConfigFilePath()).parent_path();
+        std::error_code ec;
+        std::filesystem::create_directories(dir, ec);
+        ::ShellExecuteW(nullptr, L"open", dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    };
+    cbs.onExitApp = []() {
+        ::PostQuitMessage(0);
+    };
     cbs.getCellSize = [this]() {
         return SIZE{ grid_.metrics().cellWidth, grid_.metrics().cellHeight };
+    };
+    cbs.getDiagnostics = [this]() {
+        ManagerDiagnostics d{};
+        if (desktopHost_.IsAlive()) {
+            d.hostClass = GetWindowClassText(desktopHost_.handles().hostParent);
+            d.cellWidth = grid_.metrics().cellWidth;
+            d.cellHeight = grid_.metrics().cellHeight;
+            d.iconCount = static_cast<int>(grid_.ReadIcons().size());
+            d.autoArrangeEnabled = grid_.IsAutoArrangeEnabled();
+        }
+        d.configPath = ConfigStore::GetConfigFilePath();
+        return d;
     };
     manager_ = std::make_unique<WidgetManagerWindow>(d2dFactory_.Get(), dwriteFactory_.Get(), std::move(cbs));
     manager_->Create(hInstance_);
@@ -320,7 +349,7 @@ bool VoidShellApp::SpawnWidget(const ClockConfig& config, bool resolveCollisions
     return true;
 }
 
-void VoidShellApp::AddNewWidget(ClockStyle initialStyle) {
+std::uint32_t VoidShellApp::AddNewWidget(ClockStyle initialStyle) {
     if (!desktopHost_.IsAlive()) {
         if (!desktopHost_.Locate()) {
             ::MessageBoxW(
@@ -329,7 +358,7 @@ void VoidShellApp::AddNewWidget(ClockStyle initialStyle) {
                 L"VoidShell",
                 MB_ICONWARNING | MB_OK
             );
-            return;
+            return 0;
         }
         grid_.Attach(desktopHost_.handles().listView, desktopHost_.handles().explorerPid);
         grid_.RefreshMetrics();
@@ -365,7 +394,9 @@ void VoidShellApp::AddNewWidget(ClockStyle initialStyle) {
         if (manager_) {
             manager_->Refresh(cfg.id);
         }
+        return cfg.id;
     }
+    return 0;
 }
 
 void VoidShellApp::UpdateWidgetConfig(const ClockConfig& updated, bool sizeChanged) {

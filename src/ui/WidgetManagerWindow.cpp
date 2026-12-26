@@ -4,6 +4,7 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <string>
 
@@ -11,10 +12,10 @@ namespace voidshell {
 
 namespace {
 
-constexpr float kLogicalWidth = 880.0f;
-constexpr float kLogicalHeight = 590.0f;
-constexpr float kSidebarWidth = 256.0f;
-
+constexpr float kLogicalWidth = 980.0f;
+constexpr float kLogicalHeight = 650.0f;
+constexpr float kSidebarWidth = 220.0f;
+constexpr float kPi = 3.14159265358979323846f;
 constexpr DWORD kDwmUseImmersiveDarkMode = 20;
 
 Microsoft::WRL::ComPtr<IDWriteTextFormat> MakeTextFmt(
@@ -77,6 +78,13 @@ constexpr SnapOption kSnapOptions[] = {
     { ClockSnapPreset::BottomRight, L"Inf. der." }
 };
 
+constexpr const wchar_t* kStyleDescriptions[] = {
+    L"Reloj digital limpio con barra de segundos",
+    L"Esfera minimalista con manecillas suaves",
+    L"Tipografía vertical en contraste",
+    L"Anillo circular de segundos luminoso"
+};
+
 } // namespace
 
 WidgetManagerWindow::WidgetManagerWindow(ID2D1Factory* d2dFactory, IDWriteFactory* dwriteFactory, Callbacks callbacks)
@@ -116,7 +124,7 @@ bool WidgetManagerWindow::Create(HINSTANCE hInstance) {
     hwnd_ = ::CreateWindowExW(
         0,
         wc.lpszClassName,
-        L"VoidShell — Gestor de widgets",
+        L"VoidShell",
         kStyle,
         posX, posY, winW, winH,
         nullptr, nullptr, hInstance, this
@@ -128,7 +136,6 @@ bool WidgetManagerWindow::Create(HINSTANCE hInstance) {
 
     const BOOL darkMode = TRUE;
     ::DwmSetWindowAttribute(hwnd_, kDwmUseImmersiveDarkMode, &darkMode, sizeof(darkMode));
-
     return true;
 }
 
@@ -141,12 +148,26 @@ void WidgetManagerWindow::Destroy() noexcept {
     }
 }
 
+void WidgetManagerWindow::SetPage(Page page) {
+    if (page_ != page) {
+        page_ = page;
+        scrollY_ = 0.0f;
+        maxScrollY_ = 0.0f;
+        hoveredKind_ = HitKind::None;
+        hoveredId_ = 0;
+        hoveredValue_ = 0;
+    }
+}
+
 void WidgetManagerWindow::Show(std::uint32_t selectWidgetId) {
     if (hwnd_ == nullptr) {
         return;
     }
     if (selectWidgetId != 0) {
         selectedId_ = selectWidgetId;
+        SetPage(Page::EditWidget);
+    } else if (page_ == Page::EditWidget && selectedId_ == 0) {
+        SetPage(Page::Home);
     }
     Refresh(selectedId_);
     ::ShowWindow(hwnd_, SW_SHOW);
@@ -175,7 +196,10 @@ void WidgetManagerWindow::Refresh(std::uint32_t selectWidgetId) {
             }
         }
         if (!found) {
-            selectedId_ = widgets.empty() ? 0 : widgets.front().id;
+            selectedId_ = 0;
+            if (page_ == Page::EditWidget) {
+                SetPage(Page::ActiveWidgets);
+            }
         }
     }
     if (IsVisible()) {
@@ -293,24 +317,46 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
     };
 
     switch (hit->kind) {
-    case HitKind::AddDefault:
-        if (callbacks_.onAddWidget) {
-            callbacks_.onAddWidget(ClockStyle::Minimal);
-        }
+    case HitKind::NavHome:
+    case HitKind::GoHome:
+        SetPage(Page::Home);
+        Render();
+        break;
+    case HitKind::NavActiveWidgets:
+    case HitKind::GoActiveWidgets:
+    case HitKind::BackToActive:
+        SetPage(Page::ActiveWidgets);
+        Render();
+        break;
+    case HitKind::NavSettings:
+        SetPage(Page::Settings);
+        Render();
         break;
     case HitKind::AddWithStyle:
         if (callbacks_.onAddWidget) {
-            callbacks_.onAddWidget(static_cast<ClockStyle>(hit->value));
+            const std::uint32_t newId = callbacks_.onAddWidget(static_cast<ClockStyle>(hit->value));
+            if (newId != 0) {
+                selectedId_ = newId;
+                SetPage(Page::EditWidget);
+            }
+            Render();
         }
         break;
-    case HitKind::SelectWidget:
+    case HitKind::OpenEditWidget:
         selectedId_ = hit->id;
+        SetPage(Page::EditWidget);
         Render();
         break;
     case HitKind::DeleteWidget:
-    case HitKind::RemoveSelected:
         if (callbacks_.onRemoveWidget) {
             callbacks_.onRemoveWidget(hit->id);
+        }
+        break;
+    case HitKind::RemoveSelected:
+        if (callbacks_.onRemoveWidget) {
+            const std::uint32_t targetId = hit->id;
+            SetPage(Page::ActiveWidgets);
+            callbacks_.onRemoveWidget(targetId);
         }
         break;
     case HitKind::StyleOption: {
@@ -371,15 +417,71 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
         }
         break;
     }
-    case HitKind::SnapPreset: {
+    case HitKind::SnapPreset:
         if (callbacks_.onSnapWidget) {
             callbacks_.onSnapWidget(selectedId_, static_cast<ClockSnapPreset>(hit->value));
         }
         Render();
         break;
-    }
+    case HitKind::ResolveCollisions:
+        if (callbacks_.onResolveCollisions) {
+            callbacks_.onResolveCollisions();
+        }
+        Render();
+        break;
+    case HitKind::RemoveAllWidgets:
+        if (callbacks_.onRemoveAllWidgets) {
+            callbacks_.onRemoveAllWidgets();
+        }
+        Render();
+        break;
+    case HitKind::OpenConfigFolder:
+        if (callbacks_.onOpenConfigFolder) {
+            callbacks_.onOpenConfigFolder();
+        }
+        break;
+    case HitKind::ExitApp:
+        if (callbacks_.onExitApp) {
+            callbacks_.onExitApp();
+        }
+        break;
     default:
         break;
+    }
+}
+
+void WidgetManagerWindow::DrawHomeIcon(ID2D1RenderTarget* rt, float cx, float cy, ID2D1Brush* brush) {
+    // Simple crisp house outline
+    const float r = 7.0f;
+    rt->DrawLine(D2D1::Point2F(cx - r, cy), D2D1::Point2F(cx, cy - r), brush, 1.5f);
+    rt->DrawLine(D2D1::Point2F(cx, cy - r), D2D1::Point2F(cx + r, cy), brush, 1.5f);
+    rt->DrawLine(D2D1::Point2F(cx - r + 2.0f, cy - 1.0f), D2D1::Point2F(cx - r + 2.0f, cy + r), brush, 1.4f);
+    rt->DrawLine(D2D1::Point2F(cx + r - 2.0f, cy - 1.0f), D2D1::Point2F(cx + r - 2.0f, cy + r), brush, 1.4f);
+    rt->DrawLine(D2D1::Point2F(cx - r + 2.0f, cy + r), D2D1::Point2F(cx + r - 2.0f, cy + r), brush, 1.4f);
+}
+
+void WidgetManagerWindow::DrawGridIcon(ID2D1RenderTarget* rt, float cx, float cy, ID2D1Brush* brush) {
+    // 2x2 rounded grid outline
+    const float s = 5.4f;
+    const float g = 1.6f;
+    rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx - g - s, cy - g - s, cx - g, cy - g), 1.5f, 1.5f), brush, 1.3f);
+    rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx + g, cy - g - s, cx + g + s, cy - g), 1.5f, 1.5f), brush, 1.3f);
+    rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx - g - s, cy + g, cx - g, cy + g + s), 1.5f, 1.5f), brush, 1.3f);
+    rt->DrawRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(cx + g, cy + g, cx + g + s, cy + g + s), 1.5f, 1.5f), brush, 1.3f);
+}
+
+void WidgetManagerWindow::DrawSettingsIcon(ID2D1RenderTarget* rt, float cx, float cy, ID2D1Brush* brush) {
+    // Clean gear ring with 6 short teeth
+    rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 4.6f, 4.6f), brush, 1.4f);
+    rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 1.8f, 1.8f), brush, 1.2f);
+    for (int i = 0; i < 6; ++i) {
+        const float ang = static_cast<float>(i) * (kPi / 3.0f);
+        rt->DrawLine(
+            D2D1::Point2F(cx + 5.0f * std::cos(ang), cy + 5.0f * std::sin(ang)),
+            D2D1::Point2F(cx + 7.4f * std::cos(ang), cy + 7.4f * std::sin(ang)),
+            brush,
+            1.6f
+        );
     }
 }
 
@@ -402,9 +504,8 @@ void WidgetManagerWindow::Render() {
             break;
         }
     }
-    if (selected == nullptr && !widgets.empty()) {
-        selectedId_ = widgets.front().id;
-        selected = &widgets.front();
+    if (page_ == Page::EditWidget && selected == nullptr) {
+        SetPage(Page::ActiveWidgets);
     }
 
     const ClockTimeSnapshot time = ClockWidget::CaptureLocalTime(selected ? selected->use24Hour : true);
@@ -412,18 +513,33 @@ void WidgetManagerWindow::Render() {
     rt_->BeginDraw();
     rt_->Clear(D2D1::ColorF(0.055f, 0.067f, 0.090f, 1.0f)); // #0E1117
 
-    DrawSidebar(rt_.Get(), kSidebarWidth, h, widgets, time);
+    // Main page content first (clipped to content region)
+    rt_->PushAxisAlignedClip(D2D1::RectF(kSidebarWidth, 0.0f, w, h), D2D1_ANTIALIAS_MODE_ALIASED);
+    const float contentW = w - kSidebarWidth;
+    switch (page_) {
+    case Page::Home:
+        DrawHomePage(rt_.Get(), kSidebarWidth, contentW, h, time);
+        break;
+    case Page::ActiveWidgets:
+        DrawActiveWidgetsPage(rt_.Get(), kSidebarWidth, contentW, h, widgets, time);
+        break;
+    case Page::EditWidget:
+        if (selected != nullptr) {
+            DrawEditWidgetPage(rt_.Get(), kSidebarWidth, contentW, h, *selected, time);
+        }
+        break;
+    case Page::Settings:
+        DrawSettingsPage(rt_.Get(), kSidebarWidth, contentW, h, widgets.size());
+        break;
+    }
+    rt_->PopAxisAlignedClip();
 
-    // Subtle divider between sidebar and main inspector
+    // Sidebar on top so clicks/labels never overlap
+    DrawSidebar(rt_.Get(), kSidebarWidth, h, widgets.size());
+
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> divBrush;
     rt_->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.08f), divBrush.GetAddressOf());
     rt_->DrawLine(D2D1::Point2F(kSidebarWidth, 0.0f), D2D1::Point2F(kSidebarWidth, h), divBrush.Get(), 1.0f);
-
-    if (selected != nullptr) {
-        DrawInspector(rt_.Get(), kSidebarWidth, w - kSidebarWidth, h, *selected, time);
-    } else {
-        DrawEmptyState(rt_.Get(), kSidebarWidth, w - kSidebarWidth, h, time);
-    }
 
     const HRESULT hr = rt_->EndDraw();
     if (hr == D2DERR_RECREATE_TARGET) {
@@ -431,109 +547,310 @@ void WidgetManagerWindow::Render() {
     }
 }
 
-void WidgetManagerWindow::DrawSidebar(
-    ID2D1HwndRenderTarget* rt,
-    float w,
-    float h,
-    const std::vector<ClockConfig>& widgets,
-    const ClockTimeSnapshot& /*time*/
-) {
-    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> sideBg, cardBg, cardHover, cardSel, border, accent, textMain, textSub, danger;
+void WidgetManagerWindow::DrawSidebar(ID2D1HwndRenderTarget* rt, float w, float h, std::size_t activeCount) {
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> sideBg, activeBg, hoverBg, accent, textMain, textSub, badgeBg;
     rt->CreateSolidColorBrush(D2D1::ColorF(0.075f, 0.094f, 0.137f, 1.0f), sideBg.GetAddressOf());
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.105f, 0.130f, 0.185f, 1.0f), cardBg.GetAddressOf());
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.135f, 0.165f, 0.230f, 1.0f), cardHover.GetAddressOf());
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.145f, 0.195f, 0.295f, 1.0f), cardSel.GetAddressOf());
-    rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.10f), border.GetAddressOf());
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.38f, 0.65f, 0.98f, 1.0f), accent.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.38f, 0.65f, 0.98f, 0.16f), activeBg.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.05f), hoverBg.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.45f, 0.71f, 1.0f, 1.0f), accent.GetAddressOf());
     rt->CreateSolidColorBrush(D2D1::ColorF(0.95f, 0.96f, 0.98f, 1.0f), textMain.GetAddressOf());
     rt->CreateSolidColorBrush(D2D1::ColorF(0.62f, 0.68f, 0.78f, 1.0f), textSub.GetAddressOf());
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.98f, 0.44f, 0.52f, 1.0f), danger.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.38f, 0.65f, 0.98f, 0.24f), badgeBg.GetAddressOf());
 
     rt->FillRectangle(D2D1::RectF(0.0f, 0.0f, w, h), sideBg.Get());
 
-    auto titleFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_SEMI_BOLD, 19.0f);
-    auto subFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_REGULAR, 11.5f);
-    auto secFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 10.5f);
-    auto itemFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0f);
-    auto btnFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0f, DWRITE_TEXT_ALIGNMENT_CENTER);
-    auto hintFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_REGULAR, 10.5f, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
+    auto brandFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_SEMI_BOLD, 18.0f);
+    auto navFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_MEDIUM, 13.5f);
+    auto badgeFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 10.5f, DWRITE_TEXT_ALIGNMENT_CENTER);
+    auto footFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_REGULAR, 10.5f, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER, false);
 
-    DrawTextStr(rt, L"VoidShell", titleFmt.Get(), D2D1::RectF(20.0f, 18.0f, w - 20.0f, 44.0f), textMain.Get());
-    DrawTextStr(rt, L"Widgets incrustados en escritorio", subFmt.Get(), D2D1::RectF(20.0f, 42.0f, w - 20.0f, 62.0f), textSub.Get());
+    DrawTextStr(rt, L"VoidShell", brandFmt.Get(), D2D1::RectF(22.0f, 20.0f, w - 18.0f, 48.0f), textMain.Get());
 
-    wchar_t header[64]{};
-    std::swprintf(header, 64, L"ACTIVOS (%zu)", widgets.size());
-    DrawTextStr(rt, header, secFmt.Get(), D2D1::RectF(20.0f, 76.0f, w - 20.0f, 94.0f), textSub.Get());
-
-    float y = 100.0f;
-    const float listBottom = h - 104.0f;
-
-    if (widgets.empty()) {
-        DrawTextStr(
-            rt,
-            L"No hay widgets en el escritorio.\nLa app sigue activa en la bandeja del sistema.",
-            hintFmt.Get(),
-            D2D1::RectF(22.0f, y + 36.0f, w - 22.0f, y + 120.0f),
-            textSub.Get()
-        );
-    } else {
-        for (const auto& item : widgets) {
-            if (y + 56.0f > listBottom) {
-                break;
-            }
-            const D2D1_RECT_F cardRect = D2D1::RectF(16.0f, y, w - 16.0f, y + 54.0f);
-            const bool isSel = (item.id == selectedId_);
-            const bool isHov = (hoveredKind_ == HitKind::SelectWidget && hoveredId_ == item.id);
-
-            Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> itemAccent;
-            rt->CreateSolidColorBrush(ClockWidget::RgbToColorF(item.accentRgb, 1.0f), itemAccent.GetAddressOf());
-
-            const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(cardRect, 10.0f, 10.0f);
-            rt->FillRoundedRectangle(rr, isSel ? cardSel.Get() : (isHov ? cardHover.Get() : cardBg.Get()));
-            rt->DrawRoundedRectangle(rr, isSel ? accent.Get() : border.Get(), isSel ? 1.4f : 1.0f);
-
-            // Color dot
-            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cardRect.left + 16.0f, cardRect.top + 27.0f), 5.0f, 5.0f), itemAccent.Get());
-
-            wchar_t meta[64]{};
-            std::swprintf(meta, 64, L"%s · %d×%d", ClockStyleName(item.style), item.gridCols, item.gridRows);
-            DrawTextStr(rt, item.name, itemFmt.Get(), D2D1::RectF(cardRect.left + 30.0f, cardRect.top + 9.0f, cardRect.right - 34.0f, cardRect.top + 28.0f), textMain.Get());
-            DrawTextStr(rt, meta, subFmt.Get(), D2D1::RectF(cardRect.left + 30.0f, cardRect.top + 28.0f, cardRect.right - 34.0f, cardRect.bottom - 8.0f), textSub.Get());
-
-            hitRegions_.push_back({ cardRect, HitKind::SelectWidget, item.id, 0 });
-
-            // Inline delete × button
-            const D2D1_RECT_F delRect = D2D1::RectF(cardRect.right - 30.0f, cardRect.top + 13.0f, cardRect.right - 6.0f, cardRect.top + 41.0f);
-            const bool delHov = (hoveredKind_ == HitKind::DeleteWidget && hoveredId_ == item.id);
-            DrawTextStr(rt, L"×", itemFmt.Get(), delRect, delHov ? danger.Get() : textSub.Get());
-            hitRegions_.push_back({ delRect, HitKind::DeleteWidget, item.id, 0 });
-
-            y += 62.0f;
+    auto drawNavItem = [&](float y, const wchar_t* label, HitKind kind, bool isActive, int iconType, int badgeCount) {
+        const D2D1_RECT_F r = D2D1::RectF(12.0f, y, w - 12.0f, y + 40.0f);
+        const bool isHov = (hoveredKind_ == kind);
+        if (isActive) {
+            rt->FillRoundedRectangle(D2D1::RoundedRect(r, 9.0f, 9.0f), activeBg.Get());
+        } else if (isHov) {
+            rt->FillRoundedRectangle(D2D1::RoundedRect(r, 9.0f, 9.0f), hoverBg.Get());
         }
-    }
 
-    // "+ Agregar reloj" button
-    const D2D1_RECT_F addRect = D2D1::RectF(16.0f, h - 92.0f, w - 16.0f, h - 54.0f);
-    const bool addHov = (hoveredKind_ == HitKind::AddDefault);
-    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> addBrush;
-    rt->CreateSolidColorBrush(
-        addHov ? D2D1::ColorF(0.45f, 0.71f, 1.0f, 1.0f) : D2D1::ColorF(0.32f, 0.58f, 0.94f, 1.0f),
-        addBrush.GetAddressOf()
-    );
-    rt->FillRoundedRectangle(D2D1::RoundedRect(addRect, 9.0f, 9.0f), addBrush.Get());
-    DrawTextStr(rt, L"+  Agregar reloj", btnFmt.Get(), addRect, textMain.Get());
-    hitRegions_.push_back({ addRect, HitKind::AddDefault, 0, 0 });
+        ID2D1Brush* fg = isActive ? accent.Get() : (isHov ? textMain.Get() : textSub.Get());
+        const float iconX = r.left + 20.0f;
+        const float iconY = (r.top + r.bottom) * 0.5f;
+        if (iconType == 0) {
+            DrawHomeIcon(rt, iconX, iconY, fg);
+        } else if (iconType == 1) {
+            DrawGridIcon(rt, iconX, iconY, fg);
+        } else {
+            DrawSettingsIcon(rt, iconX, iconY, fg);
+        }
+
+        DrawTextStr(rt, label, navFmt.Get(), D2D1::RectF(r.left + 40.0f, r.top, r.right - 34.0f, r.bottom), fg);
+
+        if (badgeCount >= 0) {
+            wchar_t cnt[16]{};
+            std::swprintf(cnt, 16, L"%d", badgeCount);
+            const D2D1_RECT_F bRect = D2D1::RectF(r.right - 32.0f, iconY - 9.5f, r.right - 8.0f, iconY + 9.5f);
+            rt->FillRoundedRectangle(D2D1::RoundedRect(bRect, 9.5f, 9.5f), badgeBg.Get());
+            DrawTextStr(rt, cnt, badgeFmt.Get(), bRect, accent.Get());
+        }
+
+        hitRegions_.push_back({ r, kind, 0, 0 });
+    };
+
+    drawNavItem(68.0f, L"Home", HitKind::NavHome, page_ == Page::Home, 0, -1);
+    drawNavItem(114.0f, L"Active Widgets", HitKind::NavActiveWidgets, page_ == Page::ActiveWidgets || page_ == Page::EditWidget, 1, static_cast<int>(activeCount));
+    drawNavItem(h - 94.0f, L"Settings", HitKind::NavSettings, page_ == Page::Settings, 2, -1);
 
     DrawTextStr(
         rt,
-        L"Al cerrar esta ventana, la app sigue en iconos ocultos.",
-        hintFmt.Get(),
-        D2D1::RectF(16.0f, h - 46.0f, w - 16.0f, h - 10.0f),
+        L"Sigue activo en iconos ocultos al cerrar.",
+        footFmt.Get(),
+        D2D1::RectF(20.0f, h - 46.0f, w - 18.0f, h - 12.0f),
         textSub.Get()
     );
 }
 
-void WidgetManagerWindow::DrawInspector(
+void WidgetManagerWindow::DrawHomePage(
+    ID2D1HwndRenderTarget* rt,
+    float x0,
+    float w,
+    float h,
+    const ClockTimeSnapshot& time
+) {
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> textMain, textSub, wallCard, wallBorder, cardBg, cardHov, border, accent;
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.95f, 0.96f, 0.98f, 1.0f), textMain.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.62f, 0.68f, 0.78f, 1.0f), textSub.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.165f, 0.180f, 0.215f, 1.0f), wallCard.GetAddressOf()); // clean gray placeholder
+    rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.06f), wallBorder.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.095f, 0.118f, 0.165f, 1.0f), cardBg.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.132f, 0.162f, 0.225f, 1.0f), cardHov.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.10f), border.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.45f, 0.71f, 1.0f, 1.0f), accent.GetAddressOf());
+
+    auto secTitleFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_SEMI_BOLD, 22.0f);
+    auto chevronFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_REGULAR, 20.0f);
+    auto cardTitleFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 14.0f);
+    auto cardSubFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_REGULAR, 11.5f);
+    auto pillFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.5f, DWRITE_TEXT_ALIGNMENT_CENTER);
+
+    const float padX = 30.0f;
+    const float left = x0 + padX;
+    const float right = x0 + w - padX;
+    const float contentW = right - left;
+
+    float y = 28.0f - scrollY_;
+
+    // Section 1: Wallpapers (row of empty gray rounded cards)
+    DrawTextStr(rt, L"Wallpapers", secTitleFmt.Get(), D2D1::RectF(left, y, left + 140.0f, y + 32.0f), textMain.Get());
+    DrawTextStr(rt, L"›", chevronFmt.Get(), D2D1::RectF(left + 122.0f, y - 2.0f, left + 150.0f, y + 32.0f), textSub.Get());
+    y += 46.0f;
+
+    const float wallGap = 16.0f;
+    const float wallCardW = (contentW - wallGap * 2.0f) / 3.0f;
+    const float wallCardH = 152.0f;
+    for (int i = 0; i < 3; ++i) {
+        const float cx = left + i * (wallCardW + wallGap);
+        const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(D2D1::RectF(cx, y, cx + wallCardW, y + wallCardH), 14.0f, 14.0f);
+        rt->FillRoundedRectangle(rr, wallCard.Get());
+        rt->DrawRoundedRectangle(rr, wallBorder.Get(), 1.0f);
+    }
+
+    y += wallCardH + 34.0f;
+
+    // Section 2: Widgets (grid of available widget designs)
+    const D2D1_RECT_F widgetsHdrRect = D2D1::RectF(left, y, left + 140.0f, y + 32.0f);
+    DrawTextStr(rt, L"Widgets", secTitleFmt.Get(), widgetsHdrRect, textMain.Get());
+    DrawTextStr(rt, L"›", chevronFmt.Get(), D2D1::RectF(left + 92.0f, y - 2.0f, left + 120.0f, y + 32.0f), hoveredKind_ == HitKind::GoActiveWidgets ? accent.Get() : textSub.Get());
+    hitRegions_.push_back({ widgetsHdrRect, HitKind::GoActiveWidgets, 0, 0 });
+    y += 46.0f;
+
+    const float gridGap = 16.0f;
+    const int cols = 2;
+    const float cardW = (contentW - gridGap) / static_cast<float>(cols);
+    const float cardH = 162.0f;
+
+    for (int i = 0; i < 4; ++i) {
+        const int c = i % cols;
+        const int r = i / cols;
+        const float cx = left + c * (cardW + gridGap);
+        const float cy = y + r * (cardH + gridGap);
+        const D2D1_RECT_F cRect = D2D1::RectF(cx, cy, cx + cardW, cy + cardH);
+        const bool isHov = (hoveredKind_ == HitKind::AddWithStyle && hoveredValue_ == i);
+
+        rt->FillRoundedRectangle(D2D1::RoundedRect(cRect, 14.0f, 14.0f), isHov ? cardHov.Get() : cardBg.Get());
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(cRect, 14.0f, 14.0f), isHov ? accent.Get() : border.Get(), isHov ? 1.6f : 1.0f);
+
+        // Live preview on left side of card
+        ClockConfig previewCfg{};
+        previewCfg.style = static_cast<ClockStyle>(i);
+        previewCfg.accentRgb = kAccentPalette[i].rgb;
+        previewCfg.opacity = 0.88f;
+        ClockWidget::DrawClockCard(
+            rt,
+            dwriteFactory_,
+            D2D1::RectF(cRect.left + 16.0f, cRect.top + 14.0f, cRect.left + 146.0f, cRect.bottom - 14.0f),
+            previewCfg,
+            time,
+            false,
+            false,
+            false
+        );
+
+        // Metadata + "+ Agregar" pill on right side
+        const float infoL = cRect.left + 162.0f;
+        const float infoR = cRect.right - 18.0f;
+        std::wstring wTitle = std::wstring(L"Reloj ") + ClockStyleName(previewCfg.style);
+        DrawTextStr(rt, wTitle, cardTitleFmt.Get(), D2D1::RectF(infoL, cRect.top + 28.0f, infoR, cRect.top + 52.0f), textMain.Get());
+
+        auto descFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_REGULAR, 11.5f, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, false);
+        DrawTextStr(rt, kStyleDescriptions[i], descFmt.Get(), D2D1::RectF(infoL, cRect.top + 54.0f, infoR, cRect.top + 96.0f), textSub.Get());
+
+        const D2D1_RECT_F addPill = D2D1::RectF(infoL, cRect.bottom - 48.0f, infoL + 98.0f, cRect.bottom - 20.0f);
+        Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> pillBg;
+        rt->CreateSolidColorBrush(
+            isHov ? D2D1::ColorF(0.38f, 0.65f, 0.98f, 0.95f) : D2D1::ColorF(0.38f, 0.65f, 0.98f, 0.18f),
+            pillBg.GetAddressOf()
+        );
+        rt->FillRoundedRectangle(D2D1::RoundedRect(addPill, 7.0f, 7.0f), pillBg.Get());
+        DrawTextStr(rt, L"+ Agregar", pillFmt.Get(), addPill, isHov ? textMain.Get() : accent.Get());
+
+        hitRegions_.push_back({ cRect, HitKind::AddWithStyle, 0, i });
+    }
+
+    const float totalHeight = (y + scrollY_) + 2.0f * (cardH + gridGap) + 22.0f;
+    maxScrollY_ = std::max(0.0f, totalHeight - h);
+    scrollY_ = std::clamp(scrollY_, 0.0f, maxScrollY_);
+}
+
+void WidgetManagerWindow::DrawActiveWidgetsPage(
+    ID2D1HwndRenderTarget* rt,
+    float x0,
+    float w,
+    float h,
+    const std::vector<ClockConfig>& widgets,
+    const ClockTimeSnapshot& time
+) {
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> textMain, textSub, cardBg, cardHov, border, accent, danger, btnBg;
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.95f, 0.96f, 0.98f, 1.0f), textMain.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.62f, 0.68f, 0.78f, 1.0f), textSub.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.095f, 0.118f, 0.165f, 1.0f), cardBg.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.132f, 0.162f, 0.225f, 1.0f), cardHov.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.10f), border.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.45f, 0.71f, 1.0f, 1.0f), accent.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.98f, 0.44f, 0.52f, 1.0f), danger.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.32f, 0.58f, 0.94f, 1.0f), btnBg.GetAddressOf());
+
+    auto titleFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_SEMI_BOLD, 22.0f);
+    auto subFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_REGULAR, 12.5f);
+    auto nameFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 14.0f);
+    auto btnFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.5f, DWRITE_TEXT_ALIGNMENT_CENTER);
+
+    const float padX = 30.0f;
+    const float left = x0 + padX;
+    const float right = x0 + w - padX;
+    const float contentW = right - left;
+
+    float y = 28.0f - scrollY_;
+    DrawTextStr(rt, L"Active Widgets", titleFmt.Get(), D2D1::RectF(left, y, right - 150.0f, y + 32.0f), textMain.Get());
+
+    const D2D1_RECT_F goHomeBtn = D2D1::RectF(right - 140.0f, y + 2.0f, right, y + 34.0f);
+    rt->FillRoundedRectangle(D2D1::RoundedRect(goHomeBtn, 8.0f, 8.0f), hoveredKind_ == HitKind::GoHome ? accent.Get() : btnBg.Get());
+    DrawTextStr(rt, L"+ Agregar en Home", btnFmt.Get(), goHomeBtn, textMain.Get());
+    hitRegions_.push_back({ goHomeBtn, HitKind::GoHome, 0, 0 });
+
+    y += 34.0f;
+    DrawTextStr(rt, L"Haz click en cualquier widget activo para editar su diseño y opciones.", subFmt.Get(), D2D1::RectF(left, y, right, y + 22.0f), textSub.Get());
+    y += 36.0f;
+
+    if (widgets.empty()) {
+        const D2D1_RECT_F emptyBox = D2D1::RectF(left, y + 32.0f, right, y + 260.0f);
+        rt->FillRoundedRectangle(D2D1::RoundedRect(emptyBox, 16.0f, 16.0f), cardBg.Get());
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(emptyBox, 16.0f, 16.0f), border.Get(), 1.0f);
+
+        auto emptyTitle = MakeTextFmt(dwriteFactory_, L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_SEMI_BOLD, 18.0f, DWRITE_TEXT_ALIGNMENT_CENTER);
+        auto emptySub = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_REGULAR, 13.0f, DWRITE_TEXT_ALIGNMENT_CENTER);
+        DrawTextStr(rt, L"No tienes widgets activos en el escritorio", emptyTitle.Get(), D2D1::RectF(emptyBox.left, emptyBox.top + 64.0f, emptyBox.right, emptyBox.top + 96.0f), textMain.Get());
+        DrawTextStr(rt, L"VoidShell sigue ejecutándose en iconos ocultos. Agrega un widget desde Home.", emptySub.Get(), D2D1::RectF(emptyBox.left, emptyBox.top + 96.0f, emptyBox.right, emptyBox.top + 124.0f), textSub.Get());
+
+        const float btnW = 160.0f;
+        const float cx = (emptyBox.left + emptyBox.right) * 0.5f;
+        const D2D1_RECT_F cta = D2D1::RectF(cx - btnW * 0.5f, emptyBox.top + 144.0f, cx + btnW * 0.5f, emptyBox.top + 180.0f);
+        rt->FillRoundedRectangle(D2D1::RoundedRect(cta, 9.0f, 9.0f), btnBg.Get());
+        DrawTextStr(rt, L"Explorar en Home", btnFmt.Get(), cta, textMain.Get());
+        hitRegions_.push_back({ cta, HitKind::GoHome, 0, 0 });
+        maxScrollY_ = 0.0f;
+        scrollY_ = 0.0f;
+        return;
+    }
+
+    const float gap = 16.0f;
+    const int cols = 2;
+    const float cardW = (contentW - gap) / static_cast<float>(cols);
+    const float cardH = 148.0f;
+
+    for (std::size_t i = 0; i < widgets.size(); ++i) {
+        const auto& item = widgets[i];
+        const int c = static_cast<int>(i) % cols;
+        const int r = static_cast<int>(i) / cols;
+        const float cx = left + c * (cardW + gap);
+        const float cy = y + r * (cardH + gap);
+        const D2D1_RECT_F cRect = D2D1::RectF(cx, cy, cx + cardW, cy + cardH);
+        const bool isHov = (hoveredKind_ == HitKind::OpenEditWidget && hoveredId_ == item.id);
+
+        Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> itemAccent;
+        rt->CreateSolidColorBrush(ClockWidget::RgbToColorF(item.accentRgb, 1.0f), itemAccent.GetAddressOf());
+
+        rt->FillRoundedRectangle(D2D1::RoundedRect(cRect, 14.0f, 14.0f), isHov ? cardHov.Get() : cardBg.Get());
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(cRect, 14.0f, 14.0f), isHov ? itemAccent.Get() : border.Get(), isHov ? 1.6f : 1.0f);
+
+        ClockWidget::DrawClockCard(
+            rt,
+            dwriteFactory_,
+            D2D1::RectF(cRect.left + 14.0f, cRect.top + 14.0f, cRect.left + 132.0f, cRect.bottom - 14.0f),
+            item,
+            time,
+            false,
+            false,
+            false
+        );
+
+        const float infoL = cRect.left + 148.0f;
+        const float infoR = cRect.right - 36.0f;
+        DrawTextStr(rt, item.name, nameFmt.Get(), D2D1::RectF(infoL, cRect.top + 22.0f, infoR, cRect.top + 46.0f), textMain.Get());
+
+        wchar_t meta1[80]{};
+        std::swprintf(meta1, 80, L"Estilo: %s", ClockStyleName(item.style));
+        DrawTextStr(rt, meta1, subFmt.Get(), D2D1::RectF(infoL, cRect.top + 50.0f, infoR, cRect.top + 70.0f), textSub.Get());
+
+        wchar_t meta2[80]{};
+        std::swprintf(meta2, 80, L"Tamaño: %d×%d  ·  Celda (%d,%d)", item.gridCols, item.gridRows, item.gridCol, item.gridRow);
+        DrawTextStr(rt, meta2, subFmt.Get(), D2D1::RectF(infoL, cRect.top + 72.0f, infoR, cRect.top + 92.0f), textSub.Get());
+
+        // "Editar ›" badge
+        const D2D1_RECT_F editPill = D2D1::RectF(infoL, cRect.bottom - 42.0f, infoL + 84.0f, cRect.bottom - 16.0f);
+        Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> pillBg;
+        rt->CreateSolidColorBrush(ClockWidget::RgbToColorF(item.accentRgb, isHov ? 0.30f : 0.16f), pillBg.GetAddressOf());
+        rt->FillRoundedRectangle(D2D1::RoundedRect(editPill, 7.0f, 7.0f), pillBg.Get());
+        DrawTextStr(rt, L"Editar ›", btnFmt.Get(), editPill, isHov ? textMain.Get() : itemAccent.Get());
+
+        hitRegions_.push_back({ cRect, HitKind::OpenEditWidget, item.id, 0 });
+
+        // Quick delete ×
+        const D2D1_RECT_F delRect = D2D1::RectF(cRect.right - 34.0f, cRect.top + 10.0f, cRect.right - 8.0f, cRect.top + 36.0f);
+        const bool delHov = (hoveredKind_ == HitKind::DeleteWidget && hoveredId_ == item.id);
+        DrawTextStr(rt, L"×", nameFmt.Get(), delRect, delHov ? danger.Get() : textSub.Get());
+        hitRegions_.push_back({ delRect, HitKind::DeleteWidget, item.id, 0 });
+    }
+
+    const int rows = static_cast<int>((widgets.size() + cols - 1) / cols);
+    const float totalHeight = (y + scrollY_) + rows * (cardH + gap) + 24.0f;
+    maxScrollY_ = std::max(0.0f, totalHeight - h);
+    scrollY_ = std::clamp(scrollY_, 0.0f, maxScrollY_);
+}
+
+void WidgetManagerWindow::DrawEditWidgetPage(
     ID2D1HwndRenderTarget* rt,
     float x0,
     float w,
@@ -545,7 +862,7 @@ void WidgetManagerWindow::DrawInspector(
     rt->CreateSolidColorBrush(D2D1::ColorF(0.045f, 0.055f, 0.075f, 1.0f), stageBg.GetAddressOf());
     rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.045f), dotBrush.GetAddressOf());
     rt->CreateSolidColorBrush(D2D1::ColorF(0.095f, 0.118f, 0.165f, 1.0f), cardBg.GetAddressOf());
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.130f, 0.160f, 0.220f, 1.0f), cardHov.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.132f, 0.162f, 0.225f, 1.0f), cardHov.GetAddressOf());
     rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.12f), border.GetAddressOf());
     rt->CreateSolidColorBrush(ClockWidget::RgbToColorF(selected.accentRgb, 1.0f), accent.GetAddressOf());
     rt->CreateSolidColorBrush(D2D1::ColorF(0.95f, 0.96f, 0.98f, 1.0f), textMain.GetAddressOf());
@@ -553,34 +870,37 @@ void WidgetManagerWindow::DrawInspector(
     rt->CreateSolidColorBrush(D2D1::ColorF(0.32f, 0.12f, 0.15f, 1.0f), dangerBg.GetAddressOf());
     rt->CreateSolidColorBrush(D2D1::ColorF(0.99f, 0.56f, 0.62f, 1.0f), dangerText.GetAddressOf());
 
-    const float pad = 26.0f;
+    const float pad = 30.0f;
     const float left = x0 + pad;
     const float right = x0 + w - pad;
     const float contentW = right - left;
 
+    auto backFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_MEDIUM, 12.5f);
     auto secFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.0f);
     auto lblFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_MEDIUM, 12.0f, DWRITE_TEXT_ALIGNMENT_CENTER);
     auto valFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.0f, DWRITE_TEXT_ALIGNMENT_TRAILING);
-    auto titleFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_SEMI_BOLD, 18.0f);
+    auto titleFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_SEMI_BOLD, 20.0f);
 
-    // Header
+    // Back button + header
+    const D2D1_RECT_F backRect = D2D1::RectF(left, 18.0f, left + 185.0f, 44.0f);
+    DrawTextStr(rt, L"‹  Volver a Active Widgets", backFmt.Get(), backRect, hoveredKind_ == HitKind::BackToActive ? accent.Get() : textSub.Get());
+    hitRegions_.push_back({ backRect, HitKind::BackToActive, 0, 0 });
+
     wchar_t heading[128]{};
-    std::swprintf(heading, 128, L"%s  ·  %s", selected.name.c_str(), ClockStyleName(selected.style));
-    DrawTextStr(rt, heading, titleFmt.Get(), D2D1::RectF(left, 16.0f, right, 44.0f), textMain.Get());
+    std::swprintf(heading, 128, L"Editando %s  ·  %s", selected.name.c_str(), ClockStyleName(selected.style));
+    DrawTextStr(rt, heading, titleFmt.Get(), D2D1::RectF(left, 44.0f, right, 74.0f), textMain.Get());
 
     // Live preview stage
-    const D2D1_RECT_F stageRect = D2D1::RectF(left, 50.0f, right, 224.0f);
+    const D2D1_RECT_F stageRect = D2D1::RectF(left, 82.0f, right, 272.0f);
     rt->FillRoundedRectangle(D2D1::RoundedRect(stageRect, 14.0f, 14.0f), stageBg.Get());
     rt->DrawRoundedRectangle(D2D1::RoundedRect(stageRect, 14.0f, 14.0f), border.Get(), 1.0f);
 
-    // Subtle desktop grid dots inside stage
-    for (float gx = stageRect.left + 22.0f; gx < stageRect.right - 10.0f; gx += 26.0f) {
-        for (float gy = stageRect.top + 20.0f; gy < stageRect.bottom - 10.0f; gy += 26.0f) {
+    for (float gx = stageRect.left + 24.0f; gx < stageRect.right - 12.0f; gx += 26.0f) {
+        for (float gy = stageRect.top + 20.0f; gy < stageRect.bottom - 12.0f; gy += 26.0f) {
             rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(gx, gy), 1.0f, 1.0f), dotBrush.Get());
         }
     }
 
-    // Actual widget aspect ratio preview
     SIZE cellSize = callbacks_.getCellSize ? callbacks_.getCellSize() : SIZE{ 76, 98 };
     const float rawW = static_cast<float>(std::max<LONG>(48, cellSize.cx) * selected.gridCols);
     const float rawH = static_cast<float>(std::max<LONG>(48, cellSize.cy) * selected.gridRows);
@@ -603,14 +923,14 @@ void WidgetManagerWindow::DrawInspector(
         false
     );
 
-    // 1. Style selector (4 visual mini cards)
-    float y = 238.0f;
+    // Style selector
+    float y = 290.0f;
     DrawTextStr(rt, L"ESTILO DE DISEÑO", secFmt.Get(), D2D1::RectF(left, y, right, y + 18.0f), textSub.Get());
     y += 22.0f;
 
-    const float gap = 12.0f;
+    const float gap = 14.0f;
     const float styleCardW = (contentW - gap * 3.0f) / 4.0f;
-    const float styleCardH = 98.0f;
+    const float styleCardH = 104.0f;
     for (int i = 0; i < 4; ++i) {
         const auto style = static_cast<ClockStyle>(i);
         const D2D1_RECT_F sRect = D2D1::RectF(left + i * (styleCardW + gap), y, left + i * (styleCardW + gap) + styleCardW, y + styleCardH);
@@ -627,7 +947,7 @@ void WidgetManagerWindow::DrawInspector(
         ClockWidget::DrawClockCard(
             rt,
             dwriteFactory_,
-            D2D1::RectF(sRect.left + 14.0f, sRect.top + 8.0f, sRect.right - 14.0f, sRect.bottom - 24.0f),
+            D2D1::RectF(sRect.left + 22.0f, sRect.top + 8.0f, sRect.right - 22.0f, sRect.bottom - 24.0f),
             thumbCfg,
             time,
             false,
@@ -639,33 +959,33 @@ void WidgetManagerWindow::DrawInspector(
         hitRegions_.push_back({ sRect, HitKind::StyleOption, selected.id, i });
     }
 
-    // 2. Color swatches + Opacity row
-    y += styleCardH + 18.0f;
-    const float halfW = (contentW - 24.0f) * 0.5f;
+    // Accent + Opacity
+    y += styleCardH + 22.0f;
+    const float halfW = (contentW - 28.0f) * 0.5f;
 
     DrawTextStr(rt, L"COLOR DE ACENTO", secFmt.Get(), D2D1::RectF(left, y, left + halfW, y + 18.0f), textSub.Get());
     for (int i = 0; i < kAccentPaletteCount; ++i) {
-        const float cx = left + 16.0f + i * 38.0f;
-        const float cy = y + 38.0f;
+        const float cx = left + 16.0f + i * 40.0f;
+        const float cy = y + 40.0f;
         const bool isActive = ((selected.accentRgb & 0xFFFFFFu) == (kAccentPalette[i].rgb & 0xFFFFFFu));
         const bool isHov = (hoveredKind_ == HitKind::AccentSwatch && hoveredValue_ == i);
 
         Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> swBrush;
         rt->CreateSolidColorBrush(ClockWidget::RgbToColorF(kAccentPalette[i].rgb, 1.0f), swBrush.GetAddressOf());
         if (isActive || isHov) {
-            rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 14.5f, 14.5f), textMain.Get(), isActive ? 2.0f : 1.0f);
+            rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 15.0f, 15.0f), textMain.Get(), isActive ? 2.0f : 1.0f);
         }
-        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 10.5f, 10.5f), swBrush.Get());
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 11.0f, 11.0f), swBrush.Get());
         hitRegions_.push_back({ D2D1::RectF(cx - 16.0f, cy - 16.0f, cx + 16.0f, cy + 16.0f), HitKind::AccentSwatch, selected.id, i });
     }
 
-    const float opLeft = left + halfW + 24.0f;
-    DrawTextStr(rt, L"OPACIDAD", secFmt.Get(), D2D1::RectF(opLeft, y, right - 44.0f, y + 18.0f), textSub.Get());
+    const float opLeft = left + halfW + 28.0f;
+    DrawTextStr(rt, L"OPACIDAD", secFmt.Get(), D2D1::RectF(opLeft, y, right - 48.0f, y + 18.0f), textSub.Get());
     wchar_t opText[16]{};
     std::swprintf(opText, 16, L"%d%%", static_cast<int>(selected.opacity * 100.0f + 0.5f));
-    DrawTextStr(rt, opText, valFmt.Get(), D2D1::RectF(right - 48.0f, y, right, y + 18.0f), textMain.Get());
+    DrawTextStr(rt, opText, valFmt.Get(), D2D1::RectF(right - 50.0f, y, right, y + 18.0f), textMain.Get());
 
-    opacityTrackRect_ = D2D1::RectF(opLeft, y + 35.0f, right, y + 41.0f);
+    opacityTrackRect_ = D2D1::RectF(opLeft, y + 37.0f, right, y + 43.0f);
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> trackBrush;
     rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.14f), trackBrush.GetAddressOf());
     rt->FillRoundedRectangle(D2D1::RoundedRect(opacityTrackRect_, 3.0f, 3.0f), trackBrush.Get());
@@ -673,16 +993,16 @@ void WidgetManagerWindow::DrawInspector(
     const float opFrac = std::clamp((selected.opacity - 0.25f) / (0.96f - 0.25f), 0.0f, 1.0f);
     const float knobX = opacityTrackRect_.left + (opacityTrackRect_.right - opacityTrackRect_.left) * opFrac;
     rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(opacityTrackRect_.left, opacityTrackRect_.top, knobX, opacityTrackRect_.bottom), 3.0f, 3.0f), accent.Get());
-    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, (opacityTrackRect_.top + opacityTrackRect_.bottom) * 0.5f), 7.5f, 7.5f), textMain.Get());
+    rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(knobX, (opacityTrackRect_.top + opacityTrackRect_.bottom) * 0.5f), 8.0f, 8.0f), textMain.Get());
     hitRegions_.push_back({ D2D1::RectF(opacityTrackRect_.left - 6.0f, opacityTrackRect_.top - 12.0f, opacityTrackRect_.right + 6.0f, opacityTrackRect_.bottom + 12.0f), HitKind::OpacitySlider, selected.id, 0 });
 
-    // 3. Size + Toggles row
-    y += 66.0f;
+    // Size + Toggles
+    y += 72.0f;
     DrawTextStr(rt, L"TAMAÑO EN CUADRÍCULA", secFmt.Get(), D2D1::RectF(left, y, left + halfW, y + 18.0f), textSub.Get());
-    const float pillGap = 8.0f;
+    const float pillGap = 10.0f;
     const float szW = (halfW - pillGap * 2.0f) / 3.0f;
     for (int i = 0; i < 3; ++i) {
-        const D2D1_RECT_F r = D2D1::RectF(left + i * (szW + pillGap), y + 24.0f, left + i * (szW + pillGap) + szW, y + 54.0f);
+        const D2D1_RECT_F r = D2D1::RectF(left + i * (szW + pillGap), y + 24.0f, left + i * (szW + pillGap) + szW, y + 56.0f);
         const bool isActive = (selected.gridCols == kSizePresets[i].cols && selected.gridRows == kSizePresets[i].rows);
         const bool isHov = (hoveredKind_ == HitKind::SizeOption && hoveredValue_ == i);
         rt->FillRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), isHov ? cardHov.Get() : cardBg.Get());
@@ -704,7 +1024,7 @@ void WidgetManagerWindow::DrawInspector(
     };
     const float tgW = (halfW - pillGap * 2.0f) / 3.0f;
     for (int i = 0; i < 3; ++i) {
-        const D2D1_RECT_F r = D2D1::RectF(opLeft + i * (tgW + pillGap), y + 24.0f, opLeft + i * (tgW + pillGap) + tgW, y + 54.0f);
+        const D2D1_RECT_F r = D2D1::RectF(opLeft + i * (tgW + pillGap), y + 24.0f, opLeft + i * (tgW + pillGap) + tgW, y + 56.0f);
         const bool isHov = (hoveredKind_ == toggles[i].kind);
         rt->FillRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), isHov ? cardHov.Get() : cardBg.Get());
         rt->DrawRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), toggles[i].on ? accent.Get() : border.Get(), toggles[i].on ? 1.5f : 1.0f);
@@ -712,21 +1032,21 @@ void WidgetManagerWindow::DrawInspector(
         hitRegions_.push_back({ r, toggles[i].kind, selected.id, 0 });
     }
 
-    // 4. Bottom actions: snap presets + remove widget
-    const float btnY = h - 58.0f;
-    const float btnH = 34.0f;
+    // Bottom actions
+    const float btnY = h - 60.0f;
+    const float btnH = 36.0f;
     float sx = left;
     for (int i = 0; i < 3; ++i) {
-        const D2D1_RECT_F r = D2D1::RectF(sx, btnY, sx + 94.0f, btnY + btnH);
+        const D2D1_RECT_F r = D2D1::RectF(sx, btnY, sx + 98.0f, btnY + btnH);
         const bool isHov = (hoveredKind_ == HitKind::SnapPreset && hoveredValue_ == static_cast<int>(kSnapOptions[i].preset));
         rt->FillRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), isHov ? cardHov.Get() : cardBg.Get());
         rt->DrawRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), border.Get(), 1.0f);
         DrawTextStr(rt, kSnapOptions[i].label, lblFmt.Get(), r, textSub.Get());
         hitRegions_.push_back({ r, HitKind::SnapPreset, selected.id, static_cast<int>(kSnapOptions[i].preset) });
-        sx += 102.0f;
+        sx += 108.0f;
     }
 
-    const D2D1_RECT_F rmRect = D2D1::RectF(right - 134.0f, btnY, right, btnY + btnH);
+    const D2D1_RECT_F rmRect = D2D1::RectF(right - 140.0f, btnY, right, btnY + btnH);
     const bool rmHov = (hoveredKind_ == HitKind::RemoveSelected);
     rt->FillRoundedRectangle(D2D1::RoundedRect(rmRect, 8.0f, 8.0f), dangerBg.Get());
     rt->DrawRoundedRectangle(D2D1::RoundedRect(rmRect, 8.0f, 8.0f), rmHov ? dangerText.Get() : border.Get(), rmHov ? 1.4f : 1.0f);
@@ -734,70 +1054,96 @@ void WidgetManagerWindow::DrawInspector(
     hitRegions_.push_back({ rmRect, HitKind::RemoveSelected, selected.id, 0 });
 }
 
-void WidgetManagerWindow::DrawEmptyState(
+void WidgetManagerWindow::DrawSettingsPage(
     ID2D1HwndRenderTarget* rt,
     float x0,
     float w,
-    float h,
-    const ClockTimeSnapshot& time
+    float /*h*/,
+    std::size_t activeCount
 ) {
-    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> cardBg, cardHov, border, accent, textMain, textSub;
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.095f, 0.118f, 0.165f, 1.0f), cardBg.GetAddressOf());
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.135f, 0.168f, 0.235f, 1.0f), cardHov.GetAddressOf());
-    rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.12f), border.GetAddressOf());
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.38f, 0.65f, 0.98f, 1.0f), accent.GetAddressOf());
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> textMain, textSub, cardBg, cardHov, border, accent, warn, dangerBg, dangerText;
     rt->CreateSolidColorBrush(D2D1::ColorF(0.95f, 0.96f, 0.98f, 1.0f), textMain.GetAddressOf());
     rt->CreateSolidColorBrush(D2D1::ColorF(0.62f, 0.68f, 0.78f, 1.0f), textSub.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.095f, 0.118f, 0.165f, 1.0f), cardBg.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.132f, 0.162f, 0.225f, 1.0f), cardHov.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.10f), border.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.45f, 0.71f, 1.0f, 1.0f), accent.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.98f, 0.75f, 0.20f, 1.0f), warn.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.32f, 0.12f, 0.15f, 1.0f), dangerBg.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.99f, 0.56f, 0.62f, 1.0f), dangerText.GetAddressOf());
 
-    auto titleFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_SEMI_BOLD, 22.0f, DWRITE_TEXT_ALIGNMENT_CENTER);
-    auto subFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_REGULAR, 13.0f, DWRITE_TEXT_ALIGNMENT_CENTER);
-    auto lblFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.5f, DWRITE_TEXT_ALIGNMENT_CENTER);
+    auto titleFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_SEMI_BOLD, 22.0f);
+    auto secFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.0f);
+    auto lblFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_MEDIUM, 13.0f);
+    auto valFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 13.0f, DWRITE_TEXT_ALIGNMENT_TRAILING);
+    auto btnFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 12.5f, DWRITE_TEXT_ALIGNMENT_CENTER);
 
-    const float pad = 34.0f;
-    const float left = x0 + pad;
-    const float right = x0 + w - pad;
+    const float padX = 30.0f;
+    const float left = x0 + padX;
+    const float right = x0 + w - padX;
     const float contentW = right - left;
 
-    DrawTextStr(rt, L"Elige un estilo de reloj para agregar", titleFmt.Get(), D2D1::RectF(left, h * 0.16f, right, h * 0.16f + 36.0f), textMain.Get());
-    DrawTextStr(rt, L"Haz click en cualquier diseño y se incrustará en la cuadrícula del escritorio.", subFmt.Get(), D2D1::RectF(left, h * 0.16f + 36.0f, right, h * 0.16f + 62.0f), textSub.Get());
+    const ManagerDiagnostics diag = callbacks_.getDiagnostics ? callbacks_.getDiagnostics() : ManagerDiagnostics{};
 
-    const float gap = 14.0f;
-    const float cardW = (contentW - gap) * 0.5f;
-    const float cardH = 152.0f;
-    const float topY = h * 0.34f;
+    float y = 28.0f;
+    DrawTextStr(rt, L"Settings", titleFmt.Get(), D2D1::RectF(left, y, right, y + 32.0f), textMain.Get());
+    y += 50.0f;
 
-    for (int i = 0; i < 4; ++i) {
-        const int col = i % 2;
-        const int row = i / 2;
-        const D2D1_RECT_F r = D2D1::RectF(
-            left + col * (cardW + gap),
-            topY + row * (cardH + gap),
-            left + col * (cardW + gap) + cardW,
-            topY + row * (cardH + gap) + cardH
-        );
-        const bool isHov = (hoveredKind_ == HitKind::AddWithStyle && hoveredValue_ == i);
-        rt->FillRoundedRectangle(D2D1::RoundedRect(r, 12.0f, 12.0f), isHov ? cardHov.Get() : cardBg.Get());
-        rt->DrawRoundedRectangle(D2D1::RoundedRect(r, 12.0f, 12.0f), isHov ? accent.Get() : border.Get(), isHov ? 1.6f : 1.0f);
+    // Desktop integration info card
+    DrawTextStr(rt, L"ESCRITORIO Y CUADRÍCULA", secFmt.Get(), D2D1::RectF(left, y, right, y + 18.0f), textSub.Get());
+    y += 24.0f;
 
-        ClockConfig previewCfg{};
-        previewCfg.style = static_cast<ClockStyle>(i);
-        previewCfg.accentRgb = kAccentPalette[i].rgb;
-        previewCfg.opacity = 0.85f;
-        ClockWidget::DrawClockCard(
-            rt,
-            dwriteFactory_,
-            D2D1::RectF(r.left + 44.0f, r.top + 14.0f, r.right - 44.0f, r.bottom - 34.0f),
-            previewCfg,
-            time,
-            false,
-            false,
-            false
-        );
+    const D2D1_RECT_F infoCard = D2D1::RectF(left, y, right, y + 184.0f);
+    rt->FillRoundedRectangle(D2D1::RoundedRect(infoCard, 12.0f, 12.0f), cardBg.Get());
+    rt->DrawRoundedRectangle(D2D1::RoundedRect(infoCard, 12.0f, 12.0f), border.Get(), 1.0f);
 
-        std::wstring label = std::wstring(L"+  ") + ClockStyleName(previewCfg.style);
-        DrawTextStr(rt, label, lblFmt.Get(), D2D1::RectF(r.left, r.bottom - 30.0f, r.right, r.bottom - 8.0f), isHov ? textMain.Get() : textSub.Get());
-        hitRegions_.push_back({ r, HitKind::AddWithStyle, 0, i });
-    }
+    auto drawRow = [&](float ry, const wchar_t* key, const std::wstring& val, ID2D1Brush* valBrush) {
+        DrawTextStr(rt, key, lblFmt.Get(), D2D1::RectF(left + 20.0f, ry, right - 260.0f, ry + 34.0f), textSub.Get());
+        DrawTextStr(rt, val, valFmt.Get(), D2D1::RectF(right - 340.0f, ry, right - 20.0f, ry + 34.0f), valBrush);
+    };
+
+    wchar_t cellBuf[64]{};
+    std::swprintf(cellBuf, 64, L"%d × %d px", diag.cellWidth, diag.cellHeight);
+    wchar_t iconBuf[32]{};
+    std::swprintf(iconBuf, 32, L"%d", diag.iconCount);
+    wchar_t activeBuf[32]{};
+    std::swprintf(activeBuf, 32, L"%zu", activeCount);
+
+    drawRow(y + 10.0f,  L"Ventana host de iconos", diag.hostClass.empty() ? L"No detectada" : (L"SHELLDLL_DefView (" + diag.hostClass + L")"), textMain.Get());
+    drawRow(y + 44.0f,  L"Espaciado de celda", cellBuf, textMain.Get());
+    drawRow(y + 78.0f,  L"Iconos detectados en escritorio", iconBuf, textMain.Get());
+    drawRow(y + 112.0f, L"Widgets activos", activeBuf, accent.Get());
+    drawRow(y + 144.0f, L"Organizar iconos automáticamente", diag.autoArrangeEnabled ? L"Activo (bloquea reubicación)" : L"Desactivado", diag.autoArrangeEnabled ? warn.Get() : textMain.Get());
+
+    y += 210.0f;
+
+    // Actions card
+    DrawTextStr(rt, L"ACCIONES", secFmt.Get(), D2D1::RectF(left, y, right, y + 18.0f), textSub.Get());
+    y += 24.0f;
+
+    const float gap = 12.0f;
+    const float bw = (contentW - gap) * 0.5f;
+    const float bh = 42.0f;
+
+    auto drawBtn = [&](float bx, float by, float width, const wchar_t* label, HitKind kind, bool dangerStyle) {
+        const D2D1_RECT_F r = D2D1::RectF(bx, by, bx + width, by + bh);
+        const bool isHov = (hoveredKind_ == kind);
+        rt->FillRoundedRectangle(D2D1::RoundedRect(r, 9.0f, 9.0f), dangerStyle ? dangerBg.Get() : (isHov ? cardHov.Get() : cardBg.Get()));
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(r, 9.0f, 9.0f), isHov ? (dangerStyle ? dangerText.Get() : accent.Get()) : border.Get(), isHov ? 1.4f : 1.0f);
+        DrawTextStr(rt, label, btnFmt.Get(), r, dangerStyle ? dangerText.Get() : textMain.Get());
+        hitRegions_.push_back({ r, kind, 0, 0 });
+    };
+
+    drawBtn(left, y, bw, L"Reubicar iconos colisionando", HitKind::ResolveCollisions, false);
+    drawBtn(left + bw + gap, y, bw, L"Abrir carpeta de configuración", HitKind::OpenConfigFolder, false);
+    y += bh + 12.0f;
+    drawBtn(left, y, bw, L"Quitar todos los widgets", HitKind::RemoveAllWidgets, true);
+    drawBtn(left + bw + gap, y, bw, L"Salir de VoidShell", HitKind::ExitApp, true);
+
+    y += bh + 30.0f;
+    DrawTextStr(rt, L"CONFIGURACIÓN", secFmt.Get(), D2D1::RectF(left, y, right, y + 18.0f), textSub.Get());
+    y += 22.0f;
+    DrawTextStr(rt, diag.configPath, lblFmt.Get(), D2D1::RectF(left, y, right, y + 26.0f), textSub.Get());
 }
 
 LRESULT CALLBACK WidgetManagerWindow::StaticWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
@@ -837,6 +1183,15 @@ LRESULT WidgetManagerWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
             Render();
         }
         return 0;
+
+    case WM_MOUSEWHEEL: {
+        if (maxScrollY_ > 0.0f) {
+            const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
+            scrollY_ = std::clamp(scrollY_ - static_cast<float>(delta) * 0.45f, 0.0f, maxScrollY_);
+            Render();
+        }
+        return 0;
+    }
 
     case WM_MOUSEMOVE: {
         if (!trackingMouseLeave_) {
@@ -894,7 +1249,6 @@ LRESULT WidgetManagerWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
 
     case WM_CLOSE:
-        // Closing the manager hides it instead of exiting VoidShell; the tray icon keeps running.
         Hide();
         return 0;
 
