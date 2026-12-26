@@ -1,0 +1,106 @@
+#pragma once
+
+#include <windows.h>
+#include <d2d1.h>
+#include <dwrite.h>
+#include <wrl/client.h>
+
+#include <cstdint>
+#include <functional>
+#include <vector>
+
+#include "widgets/ClockConfig.hpp"
+#include "widgets/ClockWidget.hpp"
+
+namespace voidshell {
+
+class WidgetManagerWindow {
+public:
+    struct Callbacks {
+        std::function<std::vector<ClockConfig>()> getWidgets;
+        std::function<void(ClockStyle initialStyle)> onAddWidget;
+        std::function<void(const ClockConfig& updated, bool sizeChanged)> onUpdateWidget;
+        std::function<void(std::uint32_t id)> onRemoveWidget;
+        std::function<void(std::uint32_t id, ClockSnapPreset preset)> onSnapWidget;
+        std::function<SIZE()> getCellSize;
+    };
+
+    WidgetManagerWindow(ID2D1Factory* d2dFactory, IDWriteFactory* dwriteFactory, Callbacks callbacks);
+    ~WidgetManagerWindow();
+
+    WidgetManagerWindow(const WidgetManagerWindow&) = delete;
+    WidgetManagerWindow& operator=(const WidgetManagerWindow&) = delete;
+
+    bool Create(HINSTANCE hInstance);
+    void Destroy() noexcept;
+
+    void Show(std::uint32_t selectWidgetId = 0);
+    void Hide() const noexcept;
+    void Refresh(std::uint32_t selectWidgetId = 0);
+    bool IsVisible() const noexcept { return hwnd_ != nullptr && ::IsWindowVisible(hwnd_) != FALSE; }
+    HWND hwnd() const noexcept { return hwnd_; }
+
+private:
+    enum class HitKind {
+        None,
+        AddDefault,
+        AddWithStyle,
+        SelectWidget,
+        DeleteWidget,
+        StyleOption,
+        AccentSwatch,
+        OpacitySlider,
+        SizeOption,
+        Toggle24Hour,
+        ToggleSeconds,
+        ToggleDate,
+        SnapPreset,
+        RemoveSelected
+    };
+
+    struct HitRegion {
+        D2D1_RECT_F rect{};
+        HitKind kind = HitKind::None;
+        std::uint32_t id = 0;
+        int value = 0;
+    };
+
+    static LRESULT CALLBACK StaticWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
+    LRESULT WndProc(UINT msg, WPARAM wParam, LPARAM lParam);
+
+    bool EnsureRenderTarget();
+    void ReleaseRenderTarget() noexcept;
+    void Render();
+
+    void DrawSidebar(ID2D1HwndRenderTarget* rt, float w, float h, const std::vector<ClockConfig>& widgets, const ClockTimeSnapshot& time);
+    void DrawInspector(ID2D1HwndRenderTarget* rt, float x0, float w, float h, const ClockConfig& selected, const ClockTimeSnapshot& time);
+    void DrawEmptyState(ID2D1HwndRenderTarget* rt, float x0, float w, float h, const ClockTimeSnapshot& time);
+
+    D2D1_POINT_2F PixelsToDips(int px, int py) const noexcept;
+    void UpdateHover(D2D1_POINT_2F pt);
+    void HandleClick(D2D1_POINT_2F pt);
+    void ApplyOpacityAt(float dipX);
+
+    const HitRegion* HitTest(D2D1_POINT_2F pt) const noexcept;
+    static bool PtInRectF(const D2D1_RECT_F& r, D2D1_POINT_2F pt) noexcept;
+
+    ID2D1Factory* d2dFactory_ = nullptr;
+    IDWriteFactory* dwriteFactory_ = nullptr;
+    Callbacks callbacks_;
+
+    Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> rt_;
+    HWND hwnd_ = nullptr;
+
+    std::uint32_t selectedId_ = 0;
+    std::vector<HitRegion> hitRegions_;
+    HitKind hoveredKind_ = HitKind::None;
+    std::uint32_t hoveredId_ = 0;
+    int hoveredValue_ = 0;
+    bool trackingMouseLeave_ = false;
+    bool draggingOpacity_ = false;
+    D2D1_RECT_F opacityTrackRect_{};
+
+    static constexpr UINT_PTR kPreviewTimerId = 3001;
+};
+
+} // namespace voidshell

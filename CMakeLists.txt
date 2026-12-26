@@ -7,10 +7,14 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_executable(VoidShell WIN32
     src/main.cpp
+    src/app/VoidShellApp.cpp
+    src/core/ConfigStore.cpp
     src/core/DesktopHost.cpp
     src/core/IconGridManager.cpp
     src/core/WinEventWatcher.cpp
     src/ui/LayeredWidget.cpp
+    src/ui/TrayIcon.cpp
+    src/ui/WidgetManagerWindow.cpp
     src/widgets/ClockWidget.cpp
 )
 
@@ -40,6 +44,7 @@ target_link_libraries(VoidShell PRIVATE
     gdi32
     kernel32
     comctl32
+    dwmapi
     d2d1
     dwrite
     ole32

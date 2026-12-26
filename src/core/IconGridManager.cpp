@@ -398,4 +398,80 @@ CollisionReport IconGridManager::ResolveCollisions(const std::vector<RECT>& prot
     return report;
 }
 
+CellCoord IconGridManager::FindFreeCellSpan(
+    CellCoord preferred,
+    int cols,
+    int rows,
+    const std::vector<RECT>& existingWidgetRects
+) const {
+    const CellCoord start = ClampCellSpan(preferred, cols, rows);
+    const int maxTopLeftCol = std::max(metrics_.minCol, metrics_.maxCol - cols + 1);
+    const int maxTopLeftRow = std::max(metrics_.minRow, metrics_.maxRow - rows + 1);
+
+    auto rectOverlapsAny = [](const RECT& candidate, const std::vector<RECT>& rects) {
+        for (const auto& r : rects) {
+            RECT hit{};
+            if (::IntersectRect(&hit, &candidate, &r)) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    const auto icons = ReadIcons();
+    std::unordered_set<std::int64_t> iconCells;
+    for (const auto& ic : icons) {
+        iconCells.insert(PackCellKey(ic.cell.col, ic.cell.row));
+    }
+
+    auto spanHasIcon = [&](CellCoord tl) {
+        for (int c = tl.col; c < tl.col + cols; ++c) {
+            for (int r = tl.row; r < tl.row + rows; ++r) {
+                if (iconCells.find(PackCellKey(c, r)) != iconCells.end()) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+
+    auto search = [&](bool avoidIcons) -> std::pair<bool, CellCoord> {
+        static constexpr int kDirs[4][2] = { { -1, 0 }, { 0, 1 }, { 1, 0 }, { 0, -1 } };
+        std::queue<CellCoord> q;
+        std::unordered_set<std::int64_t> visited;
+        q.push(start);
+        visited.insert(PackCellKey(start.col, start.row));
+
+        while (!q.empty()) {
+            const CellCoord cur = q.front();
+            q.pop();
+
+            const RECT cand = CellSpanToRect(cur, cols, rows);
+            if (!rectOverlapsAny(cand, existingWidgetRects) && (!avoidIcons || !spanHasIcon(cur))) {
+                return { true, cur };
+            }
+
+            for (const auto& d : kDirs) {
+                const CellCoord next{ cur.col + d[0], cur.row + d[1] };
+                if (next.col < metrics_.minCol || next.col > maxTopLeftCol ||
+                    next.row < metrics_.minRow || next.row > maxTopLeftRow) {
+                    continue;
+                }
+                if (visited.insert(PackCellKey(next.col, next.row)).second) {
+                    q.push(next);
+                }
+            }
+        }
+        return { false, start };
+    };
+
+    if (const auto [foundFree, cellFree] = search(true); foundFree) {
+        return cellFree;
+    }
+    if (const auto [foundNoWidget, cellNoWidget] = search(false); foundNoWidget) {
+        return cellNoWidget;
+    }
+    return start;
+}
+
 } // namespace voidshell

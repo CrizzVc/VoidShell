@@ -63,6 +63,9 @@ public:
     // Relocates any desktop icons colliding with the protected grid spans to the nearest free adjacent cell.
     CollisionReport ResolveCollisions(const std::vector<RECT>& protectedRects);
 
+    // Finds a free top-left cell for a widget of size (cols x rows), avoiding other widget rects and icons when possible.
+    CellCoord FindFreeCellSpan(CellCoord preferred, int cols, int rows, const std::vector<RECT>& existingWidgetRects) const;
+
     const GridMetrics& metrics() const noexcept { return metrics_; }
     HWND listView() const noexcept { return listView_; }
     DWORD explorerPid() const noexcept { return explorerPid_; }

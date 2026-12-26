@@ -1,0 +1,209 @@
+#include "core/ConfigStore.hpp"
+
+#include <windows.h>
+#include <shlobj.h>
+
+#include <algorithm>
+#include <cwchar>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+namespace voidshell {
+
+namespace {
+
+std::string WideToUtf8(const std::wstring& s) {
+    if (s.empty()) {
+        return {};
+    }
+    const int size = ::WideCharToMultiByte(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), nullptr, 0, nullptr, nullptr);
+    if (size <= 0) {
+        return {};
+    }
+    std::string out(static_cast<std::size_t>(size), '\0');
+    ::WideCharToMultiByte(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), out.data(), size, nullptr, nullptr);
+    return out;
+}
+
+std::wstring Utf8ToWide(const std::string& s) {
+    if (s.empty()) {
+        return {};
+    }
+    const int size = ::MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
+    if (size <= 0) {
+        return {};
+    }
+    std::wstring out(static_cast<std::size_t>(size), L'\0');
+    ::MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), out.data(), size);
+    return out;
+}
+
+std::string Trim(std::string s) {
+    auto isSpace = [](unsigned char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; };
+    while (!s.empty() && isSpace(static_cast<unsigned char>(s.front()))) {
+        s.erase(s.begin());
+    }
+    while (!s.empty() && isSpace(static_cast<unsigned char>(s.back()))) {
+        s.pop_back();
+    }
+    return s;
+}
+
+} // namespace
+
+std::wstring ConfigStore::GetConfigFilePath() {
+    PWSTR appData = nullptr;
+    std::filesystem::path dir;
+    if (SUCCEEDED(::SHGetKnownFolderPath(FOLDERID_RoamingAppData, 0, nullptr, &appData)) && appData != nullptr) {
+        dir = std::filesystem::path(appData) / L"VoidShell";
+        ::CoTaskMemFree(appData);
+    } else {
+        dir = std::filesystem::current_path();
+    }
+    return (dir / L"widgets.ini").wstring();
+}
+
+bool ConfigStore::Load(std::vector<ClockConfig>& outWidgets, std::uint32_t& outNextId) {
+    outWidgets.clear();
+    outNextId = 1;
+
+    const std::filesystem::path filePath(GetConfigFilePath());
+    if (!std::filesystem::exists(filePath)) {
+        return false;
+    }
+
+    std::ifstream in(filePath, std::ios::binary);
+    if (!in.is_open()) {
+        return false;
+    }
+
+    std::string line;
+    bool inWidget = false;
+    ClockConfig current{};
+    std::uint32_t maxSeenId = 0;
+
+    auto flushCurrent = [&]() {
+        if (inWidget) {
+            current.opacity = std::clamp(current.opacity, 0.25f, 0.96f);
+            current.gridCols = std::clamp(current.gridCols, 1, 6);
+            current.gridRows = std::clamp(current.gridRows, 1, 6);
+            if (current.id == 0) {
+                current.id = ++maxSeenId;
+            } else {
+                maxSeenId = std::max(maxSeenId, current.id);
+            }
+            outWidgets.push_back(current);
+            inWidget = false;
+        }
+    };
+
+    while (std::getline(in, line)) {
+        line = Trim(line);
+        if (line.empty() || line[0] == ';' || line[0] == '#') {
+            continue;
+        }
+
+        if (line.front() == '[' && line.back() == ']') {
+            flushCurrent();
+            const std::string section = line.substr(1, line.size() - 2);
+            if (section == "widget") {
+                current = ClockConfig{};
+                current.hasSavedPosition = true;
+                inWidget = true;
+            }
+            continue;
+        }
+
+        const auto eq = line.find('=');
+        if (eq == std::string::npos) {
+            continue;
+        }
+
+        const std::string key = Trim(line.substr(0, eq));
+        const std::string val = Trim(line.substr(eq + 1));
+
+        if (!inWidget) {
+            if (key == "next_id") {
+                try {
+                    outNextId = static_cast<std::uint32_t>(std::stoul(val));
+                } catch (...) {}
+            }
+            continue;
+        }
+
+        try {
+            if (key == "id") {
+                current.id = static_cast<std::uint32_t>(std::stoul(val));
+            } else if (key == "name") {
+                current.name = Utf8ToWide(val);
+            } else if (key == "style") {
+                current.style = ParseClockStyle(Utf8ToWide(val));
+            } else if (key == "accent") {
+                current.accentRgb = static_cast<std::uint32_t>(std::stoul(val, nullptr, 16)) & 0xFFFFFFu;
+            } else if (key == "opacity") {
+                current.opacity = std::stof(val);
+            } else if (key == "col") {
+                current.gridCol = std::stoi(val);
+            } else if (key == "row") {
+                current.gridRow = std::stoi(val);
+            } else if (key == "cols") {
+                current.gridCols = std::stoi(val);
+            } else if (key == "rows") {
+                current.gridRows = std::stoi(val);
+            } else if (key == "use_24h") {
+                current.use24Hour = (val == "1" || val == "true");
+            } else if (key == "show_seconds") {
+                current.showSeconds = (val == "1" || val == "true");
+            } else if (key == "show_date") {
+                current.showDate = (val == "1" || val == "true");
+            }
+        } catch (...) {
+            // Keep default value for malformed fields.
+        }
+    }
+
+    flushCurrent();
+    if (outNextId <= maxSeenId) {
+        outNextId = maxSeenId + 1;
+    }
+
+    return true;
+}
+
+bool ConfigStore::Save(const std::vector<ClockConfig>& widgets, std::uint32_t nextId) {
+    const std::filesystem::path filePath(GetConfigFilePath());
+    std::error_code ec;
+    std::filesystem::create_directories(filePath.parent_path(), ec);
+
+    std::ofstream out(filePath, std::ios::binary | std::ios::trunc);
+    if (!out.is_open()) {
+        return false;
+    }
+
+    out << "[app]\n";
+    out << "next_id=" << nextId << "\n\n";
+
+    for (const auto& w : widgets) {
+        wchar_t accentBuf[16]{};
+        std::swprintf(accentBuf, sizeof(accentBuf) / sizeof(wchar_t), L"%06X", w.accentRgb & 0xFFFFFFu);
+
+        out << "[widget]\n";
+        out << "id=" << w.id << "\n";
+        out << "name=" << WideToUtf8(w.name) << "\n";
+        out << "style=" << WideToUtf8(ClockStyleId(w.style)) << "\n";
+        out << "accent=" << WideToUtf8(accentBuf) << "\n";
+        out << "opacity=" << w.opacity << "\n";
+        out << "col=" << w.gridCol << "\n";
+        out << "row=" << w.gridRow << "\n";
+        out << "cols=" << w.gridCols << "\n";
+        out << "rows=" << w.gridRows << "\n";
+        out << "use_24h=" << (w.use24Hour ? 1 : 0) << "\n";
+        out << "show_seconds=" << (w.showSeconds ? 1 : 0) << "\n";
+        out << "show_date=" << (w.showDate ? 1 : 0) << "\n\n";
+    }
+
+    return out.good();
+}
+
+} // namespace voidshell
