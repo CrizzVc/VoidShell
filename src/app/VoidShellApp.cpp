@@ -450,7 +450,6 @@ std::uint32_t VoidShellApp::AddNewWidget(WidgetKind kind, ClockStyle initialStyl
         std::swprintf(nameBuf, 64, L"Música %u", cfg.id);
         cfg.musicStyle = initialMusicStyle;
         cfg.opacity = 0.92f;
-        cfg.accentRgb = kAccentPalette[0].rgb;
         cfg.gridCols = 4;
         cfg.gridRows = 2;
     } else {
@@ -509,7 +508,6 @@ std::uint32_t VoidShellApp::AddNewImageWidget(const std::wstring& imagePath) {
     std::swprintf(nameBuf, 64, L"Imagen %u", cfg.id);
     cfg.name = nameBuf;
     cfg.opacity = 0.96f;
-    cfg.accentRgb = kAccentPalette[0].rgb;
     cfg.gridCols = 2;
     cfg.gridRows = 2;
     cfg.imagePath = imagePath;

@@ -19,7 +19,8 @@ enum class ImageFit : int {
 };
 
 inline constexpr int kImageMinCells = 2;
-inline constexpr int kImageMaxCells = 4;
+inline constexpr int kImageMaxCells = 4;   // Filas máximas
+inline constexpr int kImageMaxCols = 10;   // Columnas máximas
 
 enum class ClockStyle : int {
     Minimal = 0,

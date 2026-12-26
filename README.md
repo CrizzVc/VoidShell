@@ -12,13 +12,13 @@ Aplicación nativa para Windows (**C++20 + Direct2D/DirectWrite + Win32 API**) q
 2. **Gestor de widgets (`src/ui/WidgetManagerWindow.*`)**
    - Navegación lateral con **`Home`**, **`Active Widgets`** (con contador de activos) y **`Settings`**.
    - **`Home`:** sección **Wallpapers** (fila de tarjetas grises placeholder) y sección **Widgets** (tarjeta destacada del **Reproductor de Música** + cuadrícula 2×2 con los 4 diseños de reloj: `Minimal`, `Analógico`, `Split` y `Anillo`, y tarjeta de **Imagen personalizada**). Hacer click en uno lo agrega al escritorio y abre su vista de edición.
-   - **`Active Widgets`:** cuadrícula con todos los widgets activos en el escritorio; al presionar cualquiera se abre su vista de edición con vista previa en vivo, color de acento, slider de opacidad (`25%–96%`), tamaño en cuadrícula, posiciones rápidas y botón para quitarlo.
+   - **`Active Widgets`:** cuadrícula con todos los widgets activos en el escritorio; al presionar cualquiera se abre su vista de edición con vista previa en vivo, slider de opacidad (`25%–96%`), tamaño en cuadrícula, posiciones rápidas y botón para quitarlo. El **color de acento** solo se ofrece en los relojes; reproductores e imágenes usan un estilo neutro.
    - **`Settings`:** información del escritorio/cuadrícula (`SHELLDLL_DefView`, tamaño de celda, iconos detectados, `AutoArrange`), acciones rápidas (*Reubicar iconos colisionando*, *Abrir carpeta de configuración*, *Quitar todos los widgets*, *Salir*).
    - Al cerrar el gestor (`X`), la ventana se oculta y la app continúa ejecutándose en la bandeja.
 3. **Reproductor de música en tiempo real (`src/core/MediaMonitor.*`, `src/widgets/MusicWidget.*`)**
    - Usa la API nativa **WinRT GSMTC** (`GlobalSystemMediaTransportControlsSessionManager`) en un hilo MTA dedicado para detectar automáticamente **Spotify, YouTube Music, Chrome/Edge, Apple Music, VLC**, etc.
    - Decodifica la carátula del álbum con **WIC** (`IWICImagingFactory`) a `BGRA` premultiplicado y la renderiza en caché como `ID2D1Bitmap`.
-   - Controles interactivos: **Anterior**, **Play/Pause**, **Siguiente**, **seek** en la barra de progreso e icono de salida de audio (`ms-settings:sound`), más indicador animado de 5 puntos/barras cuando está reproduciendo.
+   - Controles interactivos: **Anterior**, **Play/Pause**, **Siguiente**, **seek** en la barra de progreso e icono de salida de audio (`ms-settings:sound`), más indicador animado de 5 puntos/barras cuando está reproduciendo. Estilo neutro, sin color de acento.
 4. **Anclaje y colisiones (`src/core/DesktopHost.*`, `src/core/IconGridManager.*`, `src/core/WinEventWatcher.*`)**
    - Localiza `SHELLDLL_DefView` (`Progman` o `WorkerW`) y su hijo `SysListView32` (`FolderView`) y ancla cada widget con `SetParent(hwndWidget, hwndDefView)` para sobrevivir a `Win + D`.
    - Usa `OpenProcess`, `VirtualAllocEx` y `ReadProcessMemory` sobre `explorer.exe` (64 bits) junto con `LVM_GETITEMSPACING`, `LVM_GETITEMPOSITION` y `LVM_SETITEMPOSITION`.
@@ -26,7 +26,7 @@ Aplicación nativa para Windows (**C++20 + Direct2D/DirectWrite + Win32 API**) q
    - Escucha `EVENT_OBJECT_LOCATIONCHANGE` con `SetWinEventHook` filtrado por el PID de `explorer.exe` y reancla widgets + icono de bandeja ante reinicios de `explorer.exe` (`TaskbarCreated`).
 5. **Widget de imagen personalizable (`src/widgets/ImageWidget.*`)**
    - Carga imágenes locales (PNG, JPG, BMP, WEBP, GIF, TIFF, ICO...) con **WIC** y las dibuja en la tarjeta con `ID2D1Bitmap`, admitiendo ajustes **Cubrir**, **Contener** y **Estirar**.
-   - Ocupa de **2×2 a 4×4 casillas** (columnas y filas independientes), con opacidad y color de acento editables, selección de archivo, arrastrar-y-soltar una imagen sobre el widget y menú contextual.
+   - Ocupa de **2×2 a 10×4 casillas** (2–10 columnas y 2–4 filas, independientes), con opacidad editable, selección de archivo, arrastrar-y-soltar una imagen sobre el widget y menú contextual. Sin color de acento.
 6. **Persistencia (`src/core/ConfigStore.*`)**
    - Guarda la lista de widgets activos (incluso si está vacía), su estilo, color, opacidad, tamaño y posición en `%APPDATA%\VoidShell\widgets.ini`. Los `widgets.ini` anteriores siguen cargando sin cambios.
 

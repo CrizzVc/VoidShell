@@ -470,13 +470,19 @@ void MusicWidget::DrawMusicCard(
     const D2D1_ROUNDED_RECT cardRR = D2D1::RoundedRect(l.card, radius, radius);
     const bool useBlurredBackdrop = (config.blurArtBackground && blurredArtBitmap != nullptr);
 
-    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> borderBrush, accentBrush, warnBrush;
+    const bool lightStyle = (config.musicStyle == MusicStyle::SplitLight);
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> borderBrush, highlightBrush, warnBrush;
     rt->CreateSolidColorBrush(
-        dragging ? ClockWidget::RgbToColorF(config.accentRgb, 0.78f)
-                 : D2D1::ColorF(1.0f, 1.0f, 1.0f, hovered ? 0.22f : (config.musicStyle == MusicStyle::SplitLight ? 0.28f : 0.10f)),
+        dragging ? D2D1::ColorF(1.0f, 1.0f, 1.0f, lightStyle ? 0.55f : 0.42f)
+                 : D2D1::ColorF(1.0f, 1.0f, 1.0f, hovered ? 0.22f : (lightStyle ? 0.28f : 0.10f)),
         borderBrush.GetAddressOf()
     );
-    rt->CreateSolidColorBrush(ClockWidget::RgbToColorF(config.accentRgb, 0.95f), accentBrush.GetAddressOf());
+    // Reproductores sin color de acento: realces neutros (blanco/gris).
+    rt->CreateSolidColorBrush(
+        lightStyle ? D2D1::ColorF(0.09f, 0.09f, 0.10f, 0.95f)
+                   : D2D1::ColorF(0.94f, 0.94f, 0.96f, 0.95f),
+        highlightBrush.GetAddressOf()
+    );
     rt->CreateSolidColorBrush(D2D1::ColorF(0.98f, 0.75f, 0.20f, 0.94f), warnBrush.GetAddressOf());
 
     rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
@@ -574,10 +580,10 @@ void MusicWidget::DrawMusicCard(
             if (frac > 0.0) {
                 rt->FillRoundedRectangle(
                     D2D1::RoundedRect(D2D1::RectF(l.progressTrack.left, l.progressTrack.top, std::max(l.progressTrack.left + barH, dotX), l.progressTrack.bottom), trackR, trackR),
-                    (hoverControl == kCtrlSeek) ? accentBrush.Get() : trackFill.Get()
+                    (hoverControl == kCtrlSeek) ? highlightBrush.Get() : trackFill.Get()
                 );
             }
-            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dotX, (l.progressTrack.top + l.progressTrack.bottom) * 0.5f), barH * 0.72f, barH * 0.72f), (hoverControl == kCtrlSeek) ? accentBrush.Get() : trackFill.Get());
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dotX, (l.progressTrack.top + l.progressTrack.bottom) * 0.5f), barH * 0.72f, barH * 0.72f), (hoverControl == kCtrlSeek) ? highlightBrush.Get() : trackFill.Get());
 
             const std::wstring timeStr = (dur > 0.0) ? FormatSeconds(pos, false, true) : L"00:00";
             auto timeFmt = CreateTrimmedTextFormat(dwriteFactory, L"Segoe UI", DWRITE_FONT_WEIGHT_REGULAR, std::clamp(ch * 0.074f, 9.0f, 12.5f), DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
@@ -600,7 +606,7 @@ void MusicWidget::DrawMusicCard(
         const float iconSz = std::clamp(ch * (compact ? 0.092f : 0.072f), 7.0f, 12.0f);
 
         drawHoverCircle(l.repeatHit, kCtrlRepeat);
-        DrawRepeatIcon(rt, factory.Get(), D2D1::Point2F((l.repeatHit.left + l.repeatHit.right) * 0.5f, (l.repeatHit.top + l.repeatHit.bottom) * 0.5f), iconSz * 1.15f, repeatOn ? accentBrush.Get() : iconBrush.Get());
+        DrawRepeatIcon(rt, factory.Get(), D2D1::Point2F((l.repeatHit.left + l.repeatHit.right) * 0.5f, (l.repeatHit.top + l.repeatHit.bottom) * 0.5f), iconSz * 1.15f, repeatOn ? highlightBrush.Get() : iconBrush.Get());
 
         drawHoverCircle(l.prevHit, kCtrlPrev);
         {
@@ -640,7 +646,7 @@ void MusicWidget::DrawMusicCard(
         }
 
         drawHoverCircle(l.likeHit, kCtrlLike);
-        DrawHeartIcon(rt, factory.Get(), D2D1::Point2F((l.likeHit.left + l.likeHit.right) * 0.5f, (l.likeHit.top + l.likeHit.bottom) * 0.5f), iconSz * 1.25f, liked ? accentBrush.Get() : iconBrush.Get(), liked);
+        DrawHeartIcon(rt, factory.Get(), D2D1::Point2F((l.likeHit.left + l.likeHit.right) * 0.5f, (l.likeHit.top + l.likeHit.bottom) * 0.5f), iconSz * 1.25f, liked ? highlightBrush.Get() : iconBrush.Get(), liked);
 
         if (autoArrangeWarning) {
             rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(l.card.right - 9.0f, l.card.bottom - 9.0f), 3.2f, 3.2f), warnBrush.Get());
@@ -736,7 +742,7 @@ void MusicWidget::DrawMusicCard(
                 D2D1::RectF(dx - eqBaseW * 0.5f, artCY - barH * 0.5f, dx + eqBaseW * 0.5f, artCY + barH * 0.5f),
                 eqBaseW * 0.5f, eqBaseW * 0.5f
             );
-            rt->FillRoundedRectangle(dotRR, media.isPlaying ? accentBrush.Get() : subBrush.Get());
+            rt->FillRoundedRectangle(dotRR, media.isPlaying ? highlightBrush.Get() : subBrush.Get());
         }
     }
 
@@ -765,7 +771,7 @@ void MusicWidget::DrawMusicCard(
         const float fillX = l.progressTrack.left + (l.progressTrack.right - l.progressTrack.left) * static_cast<float>(frac);
         rt->FillRoundedRectangle(
             D2D1::RoundedRect(D2D1::RectF(l.progressTrack.left, l.progressTrack.top, std::max(l.progressTrack.left + barH, fillX), l.progressTrack.bottom), trackR, trackR),
-            (hoverControl == kCtrlSeek) ? accentBrush.Get() : trackFill.Get()
+            (hoverControl == kCtrlSeek) ? highlightBrush.Get() : trackFill.Get()
         );
     }
 

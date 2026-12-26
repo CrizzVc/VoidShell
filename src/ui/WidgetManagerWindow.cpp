@@ -521,7 +521,7 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
     case HitKind::SizeColsOption: {
         auto [ok, cfg] = findSelected();
         if (ok && cfg.kind == WidgetKind::Image && callbacks_.onUpdateWidget) {
-            cfg.gridCols = std::clamp(hit->value, kImageMinCells, kImageMaxCells);
+            cfg.gridCols = std::clamp(hit->value, kImageMinCells, kImageMaxCols);
             callbacks_.onUpdateWidget(cfg, true);
             Render();
         }
@@ -849,7 +849,6 @@ void WidgetManagerWindow::DrawHomePage(
         musicPreviewCfg.kind = WidgetKind::Music;
         musicPreviewCfg.musicStyle = mStyle;
         musicPreviewCfg.opacity = 0.94f;
-        musicPreviewCfg.accentRgb = kAccentPalette[0].rgb;
         MusicWidget::DrawMusicCard(
             rt,
             dwriteFactory_,
@@ -921,7 +920,7 @@ void WidgetManagerWindow::DrawHomePage(
         hitRegions_.push_back({ cRect, HitKind::AddWithStyle, 0, i });
     }
 
-    // Image widget card (2x2 to 4x4 cells)
+    // Image widget card (2x2 to 10x4 cells)
     const float imgY = y + 2.0f * (cardH + gridGap);
     const float imgCardH = 112.0f;
     const D2D1_RECT_F imgRect = D2D1::RectF(left, imgY, right, imgY + imgCardH);
@@ -932,7 +931,6 @@ void WidgetManagerWindow::DrawHomePage(
     ClockConfig imgPreviewCfg{};
     imgPreviewCfg.kind = WidgetKind::Image;
     imgPreviewCfg.opacity = 0.88f;
-    imgPreviewCfg.accentRgb = kAccentPalette[4].rgb;
     ImageWidget::DrawImageCard(
         rt,
         dwriteFactory_,
@@ -947,7 +945,7 @@ void WidgetManagerWindow::DrawHomePage(
     const float imgInfoL = imgRect.left + 146.0f;
     const float imgInfoR = imgRect.right - 18.0f;
     DrawTextStr(rt, L"Imagen personalizada", cardTitleFmt.Get(), D2D1::RectF(imgInfoL, imgRect.top + 16.0f, imgInfoR, imgRect.top + 40.0f), textMain.Get());
-    DrawTextStr(rt, L"Elige una imagen (PNG, JPG, WEBP...) y cúbrela de 2×2 a 4×4 casillas.", descFmt.Get(), D2D1::RectF(imgInfoL, imgRect.top + 42.0f, imgInfoR, imgRect.top + 74.0f), textSub.Get());
+    DrawTextStr(rt, L"Elige una imagen (PNG, JPG, WEBP...) y cúbrela de 2×2 a 10×4 casillas.", descFmt.Get(), D2D1::RectF(imgInfoL, imgRect.top + 42.0f, imgInfoR, imgRect.top + 74.0f), textSub.Get());
 
     const D2D1_RECT_F imgPill = D2D1::RectF(imgInfoL, imgRect.bottom - 38.0f, imgInfoL + 130.0f, imgRect.bottom - 12.0f);
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> imgPillBg;
@@ -1041,7 +1039,11 @@ void WidgetManagerWindow::DrawActiveWidgetsPage(
         const bool isHov = (hoveredKind_ == HitKind::OpenEditWidget && hoveredId_ == item.id);
 
         Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> itemAccent;
-        rt->CreateSolidColorBrush(ClockWidget::RgbToColorF(item.accentRgb, 1.0f), itemAccent.GetAddressOf());
+        rt->CreateSolidColorBrush(
+            item.kind == WidgetKind::Clock ? ClockWidget::RgbToColorF(item.accentRgb, 1.0f)
+                                           : D2D1::ColorF(0.92f, 0.94f, 0.97f, 1.0f),
+            itemAccent.GetAddressOf()
+        );
 
         rt->FillRoundedRectangle(D2D1::RoundedRect(cRect, 14.0f, 14.0f), isHov ? cardHov.Get() : cardBg.Get());
         rt->DrawRoundedRectangle(D2D1::RoundedRect(cRect, 14.0f, 14.0f), isHov ? itemAccent.Get() : border.Get(), isHov ? 1.6f : 1.0f);
@@ -1111,7 +1113,11 @@ void WidgetManagerWindow::DrawActiveWidgetsPage(
         // "Editar ›" badge
         const D2D1_RECT_F editPill = D2D1::RectF(infoL, cRect.bottom - 42.0f, infoL + 84.0f, cRect.bottom - 16.0f);
         Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> pillBg;
-        rt->CreateSolidColorBrush(ClockWidget::RgbToColorF(item.accentRgb, isHov ? 0.30f : 0.16f), pillBg.GetAddressOf());
+        rt->CreateSolidColorBrush(
+            item.kind == WidgetKind::Clock ? ClockWidget::RgbToColorF(item.accentRgb, isHov ? 0.30f : 0.16f)
+                                           : D2D1::ColorF(0.92f, 0.94f, 0.97f, isHov ? 0.30f : 0.16f),
+            pillBg.GetAddressOf()
+        );
         rt->FillRoundedRectangle(D2D1::RoundedRect(editPill, 7.0f, 7.0f), pillBg.Get());
         DrawTextStr(rt, L"Editar ›", btnFmt.Get(), editPill, isHov ? textMain.Get() : itemAccent.Get());
 
@@ -1145,7 +1151,12 @@ void WidgetManagerWindow::DrawEditWidgetPage(
     rt->CreateSolidColorBrush(D2D1::ColorF(0.095f, 0.118f, 0.165f, 1.0f), cardBg.GetAddressOf());
     rt->CreateSolidColorBrush(D2D1::ColorF(0.132f, 0.162f, 0.225f, 1.0f), cardHov.GetAddressOf());
     rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.12f), border.GetAddressOf());
-    rt->CreateSolidColorBrush(ClockWidget::RgbToColorF(selected.accentRgb, 1.0f), accent.GetAddressOf());
+    const bool hasAccent = (selected.kind == WidgetKind::Clock);
+    rt->CreateSolidColorBrush(
+        hasAccent ? ClockWidget::RgbToColorF(selected.accentRgb, 1.0f)
+                  : D2D1::ColorF(0.92f, 0.94f, 0.97f, 1.0f),
+        accent.GetAddressOf()
+    );
     rt->CreateSolidColorBrush(D2D1::ColorF(0.95f, 0.96f, 0.98f, 1.0f), textMain.GetAddressOf());
     rt->CreateSolidColorBrush(D2D1::ColorF(0.62f, 0.68f, 0.78f, 1.0f), textSub.GetAddressOf());
     rt->CreateSolidColorBrush(D2D1::ColorF(0.32f, 0.12f, 0.15f, 1.0f), dangerBg.GetAddressOf());
@@ -1327,32 +1338,38 @@ void WidgetManagerWindow::DrawEditWidgetPage(
         y += styleCardH + 20.0f;
     }
 
-    // Accent + Opacity
+    // Accent (solo relojes) + Opacity
     const float halfW = (contentW - 28.0f) * 0.5f;
 
-    DrawTextStr(rt, L"COLOR DE ACENTO", secFmt.Get(), D2D1::RectF(left, y, left + halfW, y + 18.0f), textSub.Get());
-    for (int i = 0; i < kAccentPaletteCount; ++i) {
-        const float cx = left + 16.0f + i * 40.0f;
-        const float cy = y + 40.0f;
-        const bool isActive = ((selected.accentRgb & 0xFFFFFFu) == (kAccentPalette[i].rgb & 0xFFFFFFu));
-        const bool isHov = (hoveredKind_ == HitKind::AccentSwatch && hoveredValue_ == i);
+    if (hasAccent) {
+        DrawTextStr(rt, L"COLOR DE ACENTO", secFmt.Get(), D2D1::RectF(left, y, left + halfW, y + 18.0f), textSub.Get());
+        for (int i = 0; i < kAccentPaletteCount; ++i) {
+            const float cx = left + 16.0f + i * 40.0f;
+            const float cy = y + 40.0f;
+            const bool isActive = ((selected.accentRgb & 0xFFFFFFu) == (kAccentPalette[i].rgb & 0xFFFFFFu));
+            const bool isHov = (hoveredKind_ == HitKind::AccentSwatch && hoveredValue_ == i);
 
-        Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> swBrush;
-        rt->CreateSolidColorBrush(ClockWidget::RgbToColorF(kAccentPalette[i].rgb, 1.0f), swBrush.GetAddressOf());
-        if (isActive || isHov) {
-            rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 15.0f, 15.0f), textMain.Get(), isActive ? 2.0f : 1.0f);
+            Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> swBrush;
+            rt->CreateSolidColorBrush(ClockWidget::RgbToColorF(kAccentPalette[i].rgb, 1.0f), swBrush.GetAddressOf());
+            if (isActive || isHov) {
+                rt->DrawEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 15.0f, 15.0f), textMain.Get(), isActive ? 2.0f : 1.0f);
+            }
+            rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 11.0f, 11.0f), swBrush.Get());
+            hitRegions_.push_back({ D2D1::RectF(cx - 16.0f, cy - 16.0f, cx + 16.0f, cy + 16.0f), HitKind::AccentSwatch, selected.id, i });
         }
-        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 11.0f, 11.0f), swBrush.Get());
-        hitRegions_.push_back({ D2D1::RectF(cx - 16.0f, cy - 16.0f, cx + 16.0f, cy + 16.0f), HitKind::AccentSwatch, selected.id, i });
     }
 
     const float opLeft = left + halfW + 28.0f;
-    DrawTextStr(rt, L"OPACIDAD", secFmt.Get(), D2D1::RectF(opLeft, y, right - 48.0f, y + 18.0f), textSub.Get());
+    const float opTrackLeft = hasAccent ? opLeft : left;
+    if (!hasAccent) {
+        DrawTextStr(rt, L"ESTILO NEUTRO (SIN ACENTO)", secFmt.Get(), D2D1::RectF(left, y, left + halfW, y + 18.0f), textSub.Get());
+    }
+    DrawTextStr(rt, L"OPACIDAD", secFmt.Get(), D2D1::RectF(opTrackLeft, y, right - 48.0f, y + 18.0f), textSub.Get());
     wchar_t opText[16]{};
     std::swprintf(opText, 16, L"%d%%", static_cast<int>(selected.opacity * 100.0f + 0.5f));
     DrawTextStr(rt, opText, valFmt.Get(), D2D1::RectF(right - 50.0f, y, right, y + 18.0f), textMain.Get());
 
-    opacityTrackRect_ = D2D1::RectF(opLeft, y + 37.0f, right, y + 43.0f);
+    opacityTrackRect_ = D2D1::RectF(opTrackLeft, y + 37.0f, right, y + 43.0f);
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> trackBrush;
     rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.14f), trackBrush.GetAddressOf());
     rt->FillRoundedRectangle(D2D1::RoundedRect(opacityTrackRect_, 3.0f, 3.0f), trackBrush.Get());
@@ -1366,29 +1383,38 @@ void WidgetManagerWindow::DrawEditWidgetPage(
     // Size + Toggles
     y += 72.0f;
     if (isImage) {
-        const int dims[3] = { kImageMinCells, kImageMinCells + 1, kImageMaxCells };
+        constexpr int kColCount = kImageMaxCols - kImageMinCells + 1;
+        constexpr int kRowCount = kImageMaxCells - kImageMinCells + 1;
+        const float colGap = 5.0f;
         const float pillGap = 10.0f;
-        const float dimW = (halfW - pillGap * 2.0f) / 3.0f;
-        DrawTextStr(rt, L"COLUMNAS (2–4)", secFmt.Get(), D2D1::RectF(left, y, left + halfW, y + 18.0f), textSub.Get());
+        const float colW = (halfW - colGap * (kColCount - 1)) / static_cast<float>(kColCount);
+        const float rowW = (halfW - pillGap * (kRowCount - 1)) / static_cast<float>(kRowCount);
+        DrawTextStr(rt, L"COLUMNAS (2–10)", secFmt.Get(), D2D1::RectF(left, y, left + halfW, y + 18.0f), textSub.Get());
         DrawTextStr(rt, L"FILAS (2–4)", secFmt.Get(), D2D1::RectF(opLeft, y, right, y + 18.0f), textSub.Get());
 
-        for (int i = 0; i < 3; ++i) {
-            const wchar_t label[4] = { static_cast<wchar_t>(L'0' + dims[i]), L'\0' };
-            const D2D1_RECT_F colsR = D2D1::RectF(left + i * (dimW + pillGap), y + 24.0f, left + i * (dimW + pillGap) + dimW, y + 56.0f);
-            const bool colsActive = (selected.gridCols == dims[i]);
-            const bool colsHov = (hoveredKind_ == HitKind::SizeColsOption && hoveredValue_ == dims[i]);
+        for (int cols = kImageMinCells; cols <= kImageMaxCols; ++cols) {
+            wchar_t label[4]{};
+            std::swprintf(label, 4, L"%d", cols);
+            const float cx = left + (cols - kImageMinCells) * (colW + colGap);
+            const D2D1_RECT_F colsR = D2D1::RectF(cx, y + 24.0f, cx + colW, y + 56.0f);
+            const bool colsActive = (selected.gridCols == cols);
+            const bool colsHov = (hoveredKind_ == HitKind::SizeColsOption && hoveredValue_ == cols);
             rt->FillRoundedRectangle(D2D1::RoundedRect(colsR, 8.0f, 8.0f), colsHov ? cardHov.Get() : cardBg.Get());
             rt->DrawRoundedRectangle(D2D1::RoundedRect(colsR, 8.0f, 8.0f), colsActive ? accent.Get() : border.Get(), colsActive ? 1.5f : 1.0f);
             DrawTextStr(rt, label, lblFmt.Get(), colsR, colsActive ? textMain.Get() : textSub.Get());
-            hitRegions_.push_back({ colsR, HitKind::SizeColsOption, selected.id, dims[i] });
-
-            const D2D1_RECT_F rowsR = D2D1::RectF(opLeft + i * (dimW + pillGap), y + 24.0f, opLeft + i * (dimW + pillGap) + dimW, y + 56.0f);
-            const bool rowsActive = (selected.gridRows == dims[i]);
-            const bool rowsHov = (hoveredKind_ == HitKind::SizeRowsOption && hoveredValue_ == dims[i]);
+            hitRegions_.push_back({ colsR, HitKind::SizeColsOption, selected.id, cols });
+        }
+        for (int rows = kImageMinCells; rows <= kImageMaxCells; ++rows) {
+            wchar_t label[4]{};
+            std::swprintf(label, 4, L"%d", rows);
+            const float rx = opLeft + (rows - kImageMinCells) * (rowW + pillGap);
+            const D2D1_RECT_F rowsR = D2D1::RectF(rx, y + 24.0f, rx + rowW, y + 56.0f);
+            const bool rowsActive = (selected.gridRows == rows);
+            const bool rowsHov = (hoveredKind_ == HitKind::SizeRowsOption && hoveredValue_ == rows);
             rt->FillRoundedRectangle(D2D1::RoundedRect(rowsR, 8.0f, 8.0f), rowsHov ? cardHov.Get() : cardBg.Get());
             rt->DrawRoundedRectangle(D2D1::RoundedRect(rowsR, 8.0f, 8.0f), rowsActive ? accent.Get() : border.Get(), rowsActive ? 1.5f : 1.0f);
             DrawTextStr(rt, label, lblFmt.Get(), rowsR, rowsActive ? textMain.Get() : textSub.Get());
-            hitRegions_.push_back({ rowsR, HitKind::SizeRowsOption, selected.id, dims[i] });
+            hitRegions_.push_back({ rowsR, HitKind::SizeRowsOption, selected.id, rows });
         }
     } else {
         const int szCount = isMusic ? 4 : 3;

@@ -19,14 +19,14 @@ enum ImageMenuCmd : UINT {
     kCmdFitCover = 10,
     kCmdFitContain = 11,
     kCmdFitStretch = 12,
-    kCmdSizeBase = 20, // 20 + (cols - 2) * 3 + (rows - 2)
-    kCmdSizeLast = kCmdSizeBase + 9,
-    kCmdForceResolve = 40,
-    kCmdSnapTopRight = 50,
-    kCmdSnapTopLeft = 51,
-    kCmdSnapBottomRight = 52,
-    kCmdRemoveWidget = 60,
-    kCmdExit = 70
+    kCmdSizeBase = 20, // 20 + (cols - 2) * 3 + (rows - 2), 9 columnas x 3 filas
+    kCmdSizeLast = kCmdSizeBase + (kImageMaxCols - kImageMinCells + 1) * (kImageMaxCells - kImageMinCells + 1),
+    kCmdForceResolve = 60,
+    kCmdSnapTopRight = 70,
+    kCmdSnapTopLeft = 71,
+    kCmdSnapBottomRight = 72,
+    kCmdRemoveWidget = 80,
+    kCmdExit = 90
 };
 
 Microsoft::WRL::ComPtr<IDWriteTextFormat> MakeFormat(
@@ -339,8 +339,8 @@ void ImageWidget::DrawImageCard(
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> bgBrush, borderBrush, secondaryBrush, textMain, warnBrush;
     rt->CreateSolidColorBrush(D2D1::ColorF(0.055f, 0.070f, 0.100f, alpha), bgBrush.GetAddressOf());
     rt->CreateSolidColorBrush(
-        dragging ? ClockWidget::RgbToColorF(config.accentRgb, 0.85f)
-                 : (hovered ? ClockWidget::RgbToColorF(config.accentRgb, 0.55f)
+        dragging ? D2D1::ColorF(0.92f, 0.94f, 0.97f, 0.78f)
+                 : (hovered ? D2D1::ColorF(0.92f, 0.94f, 0.97f, 0.48f)
                             : D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.16f)),
         borderBrush.GetAddressOf()
     );
@@ -512,7 +512,7 @@ void ImageWidget::OnContextMenu(POINT screenPt) {
     ::AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(fitMenu), L"Ajuste de imagen");
 
     HMENU sizeMenu = ::CreatePopupMenu();
-    for (int cols = kImageMinCells; cols <= kImageMaxCells; ++cols) {
+    for (int cols = kImageMinCells; cols <= kImageMaxCols; ++cols) {
         for (int rows = kImageMinCells; rows <= kImageMaxCells; ++rows) {
             const UINT cmd = static_cast<UINT>(kCmdSizeBase + (cols - kImageMinCells) * 3 + (rows - kImageMinCells));
             wchar_t label[32]{};
@@ -520,7 +520,7 @@ void ImageWidget::OnContextMenu(POINT screenPt) {
             ::AppendMenuW(sizeMenu, MF_STRING | (config_.gridCols == cols && config_.gridRows == rows ? MF_CHECKED : 0), cmd, label);
         }
     }
-    ::AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(sizeMenu), L"Tamaño (2×2 a 4×4)");
+    ::AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(sizeMenu), L"Tamaño (2×2 a 10×4)");
     ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
     HMENU posMenu = ::CreatePopupMenu();

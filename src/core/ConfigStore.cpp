@@ -87,7 +87,7 @@ bool ConfigStore::Load(std::vector<ClockConfig>& outWidgets, std::uint32_t& outN
         if (inWidget) {
             current.opacity = std::clamp(current.opacity, 0.25f, 0.96f);
             if (current.kind == WidgetKind::Image) {
-                current.gridCols = std::clamp(current.gridCols, kImageMinCells, kImageMaxCells);
+                current.gridCols = std::clamp(current.gridCols, kImageMinCells, kImageMaxCols);
                 current.gridRows = std::clamp(current.gridRows, kImageMinCells, kImageMaxCells);
             } else {
                 current.gridCols = std::clamp(current.gridCols, 1, 6);
