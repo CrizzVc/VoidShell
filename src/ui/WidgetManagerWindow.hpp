@@ -13,6 +13,7 @@
 #include "core/MediaMonitor.hpp"
 #include "widgets/ClockConfig.hpp"
 #include "widgets/ClockWidget.hpp"
+#include "widgets/ImageWidget.hpp"
 #include "widgets/MusicWidget.hpp"
 
 namespace voidshell {
@@ -37,7 +38,8 @@ public:
 
     struct Callbacks {
         std::function<std::vector<ClockConfig>()> getWidgets;
-        std::function<std::uint32_t(WidgetKind kind, ClockStyle initialStyle, MusicStyle initialMusicStyle)> onAddWidget;
+        std::function<std::uint32_t(WidgetKind kind, ClockStyle initialStyle, MusicStyle initialMusicStyle, const std::wstring& imagePath)> onAddWidget;
+        std::function<std::wstring()> chooseImage;
         std::function<void(const ClockConfig& updated, bool sizeChanged)> onUpdateWidget;
         std::function<void(std::uint32_t id)> onRemoveWidget;
         std::function<void()> onRemoveAllWidgets;
@@ -77,6 +79,8 @@ private:
         BackToActive,
         AddWithStyle,
         AddMusicWidget,
+        AddImageWidget,
+        ChooseImage,
         OpenEditWidget,
         DeleteWidget,
         StyleOption,

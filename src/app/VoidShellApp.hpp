@@ -17,6 +17,7 @@
 #include "ui/WidgetManagerWindow.hpp"
 #include "widgets/ClockConfig.hpp"
 #include "widgets/ClockWidget.hpp"
+#include "widgets/ImageWidget.hpp"
 #include "widgets/MusicWidget.hpp"
 
 namespace voidshell {
@@ -36,14 +37,17 @@ private:
     struct ActiveWidgetEntry {
         std::unique_ptr<ClockWidget> clock;
         std::unique_ptr<MusicWidget> music;
+        std::unique_ptr<ImageWidget> image;
 
         LayeredWidget* base() const noexcept {
             if (clock) return clock.get();
-            return music.get();
+            if (music) return music.get();
+            return image.get();
         }
         const ClockConfig& config() const noexcept {
             if (clock) return clock->config();
-            return music->config();
+            if (music) return music->config();
+            return image->config();
         }
         HWND hwnd() const noexcept {
             return base() ? base()->hwnd() : nullptr;
@@ -54,14 +58,17 @@ private:
         void SetGridCell(int col, int row) noexcept {
             if (clock) clock->SetGridCell(col, row);
             if (music) music->SetGridCell(col, row);
+            if (image) image->SetGridCell(col, row);
         }
         void SetStatusInfo(ClockStatusInfo info) {
             if (clock) clock->SetStatusInfo(std::move(info));
             if (music) music->SetStatusInfo(std::move(info));
+            if (image) image->SetStatusInfo(std::move(info));
         }
         void SetConfig(const ClockConfig& cfg, bool redraw) {
             if (clock) clock->SetConfig(cfg, redraw);
             if (music) music->SetConfig(cfg, redraw);
+            if (image) image->SetConfig(cfg, redraw);
         }
         void StopAndDestroy() noexcept {
             if (clock) {
@@ -71,6 +78,9 @@ private:
             if (music) {
                 music->StopMusicTimer();
                 music->Destroy();
+            }
+            if (image) {
+                image->Destroy();
             }
         }
     };
@@ -90,7 +100,8 @@ private:
 
     CellCoord ComputePresetCell(ClockSnapPreset preset, int cols, int rows) const noexcept;
     bool SpawnWidget(const ClockConfig& config, bool resolveCollisions);
-    std::uint32_t AddNewWidget(WidgetKind kind, ClockStyle initialStyle, MusicStyle initialMusicStyle);
+    std::uint32_t AddNewWidget(WidgetKind kind, ClockStyle initialStyle, MusicStyle initialMusicStyle, const std::wstring& imagePath = {});
+    std::wstring ChooseImageFile();
     void UpdateWidgetConfig(const ClockConfig& updated, bool sizeChanged);
     void RemoveWidget(std::uint32_t id);
     void RemoveAllWidgets();
@@ -106,6 +117,7 @@ private:
     UINT taskbarCreatedMsg_ = 0;
 
     bool inCollisionPass_ = false;
+    bool comInitialized_ = false;
     std::uint32_t nextWidgetId_ = 1;
 
     Microsoft::WRL::ComPtr<ID2D1Factory> d2dFactory_;

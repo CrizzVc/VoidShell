@@ -17,6 +17,7 @@ add_executable(VoidShell WIN32
     src/ui/TrayIcon.cpp
     src/ui/WidgetManagerWindow.cpp
     src/widgets/ClockWidget.cpp
+    src/widgets/ImageWidget.cpp
     src/widgets/MusicWidget.cpp
 )
 
