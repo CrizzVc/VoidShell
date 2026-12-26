@@ -57,6 +57,7 @@ bool LayeredWidget::Create(HINSTANCE hInstance, const wchar_t* className, const 
         return false;
     }
 
+    OnWindowCreated();
     return true;
 }
 

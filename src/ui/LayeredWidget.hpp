@@ -38,6 +38,7 @@ public:
     bool isDragging() const noexcept { return dragging_; }
 
 protected:
+    virtual void OnWindowCreated() {}
     virtual void OnRender(ID2D1DCRenderTarget* rt, float width, float height) = 0;
     virtual void OnDeviceResourcesCreated(ID2D1DCRenderTarget* /*rt*/) {}
     virtual void OnDeviceResourcesDiscarded() {}

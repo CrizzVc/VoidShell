@@ -8,8 +8,18 @@ namespace voidshell {
 
 enum class WidgetKind : int {
     Clock = 0,
-    Music = 1
+    Music = 1,
+    Image = 2
 };
+
+enum class ImageFit : int {
+    Cover = 0,   // Recorta para llenar la tarjeta sin deformar
+    Contain = 1, // Muestra la imagen completa con márgenes
+    Stretch = 2  // Estira al tamaño de la tarjeta
+};
+
+inline constexpr int kImageMinCells = 2;
+inline constexpr int kImageMaxCells = 4;
 
 enum class ClockStyle : int {
     Minimal = 0,
@@ -24,11 +34,18 @@ enum class MusicStyle : int {
 };
 
 inline constexpr const wchar_t* WidgetKindId(WidgetKind kind) noexcept {
-    return kind == WidgetKind::Music ? L"music" : L"clock";
+    switch (kind) {
+    case WidgetKind::Music: return L"music";
+    case WidgetKind::Image: return L"image";
+    case WidgetKind::Clock:
+    default:                return L"clock";
+    }
 }
 
 inline WidgetKind ParseWidgetKind(const std::wstring& value) noexcept {
-    return value == L"music" ? WidgetKind::Music : WidgetKind::Clock;
+    if (value == L"music") return WidgetKind::Music;
+    if (value == L"image") return WidgetKind::Image;
+    return WidgetKind::Clock;
 }
 
 struct AccentColor {
@@ -86,6 +103,30 @@ inline MusicStyle ParseMusicStyle(const std::wstring& value) noexcept {
     return value == L"split_light" ? MusicStyle::SplitLight : MusicStyle::ClassicDark;
 }
 
+inline constexpr const wchar_t* ImageFitName(ImageFit fit) noexcept {
+    switch (fit) {
+    case ImageFit::Contain: return L"Contener";
+    case ImageFit::Stretch: return L"Estirar";
+    case ImageFit::Cover:
+    default:                return L"Cubrir";
+    }
+}
+
+inline constexpr const wchar_t* ImageFitId(ImageFit fit) noexcept {
+    switch (fit) {
+    case ImageFit::Contain: return L"contain";
+    case ImageFit::Stretch: return L"stretch";
+    case ImageFit::Cover:
+    default:                return L"cover";
+    }
+}
+
+inline ImageFit ParseImageFit(const std::wstring& value) noexcept {
+    if (value == L"contain") return ImageFit::Contain;
+    if (value == L"stretch") return ImageFit::Stretch;
+    return ImageFit::Cover;
+}
+
 struct ClockConfig {
     std::uint32_t id = 1;
     WidgetKind kind = WidgetKind::Clock;
@@ -103,6 +144,8 @@ struct ClockConfig {
     bool showDate = true;
     bool blurArtBackground = false;
     bool hasSavedPosition = false;
+    std::wstring imagePath;
+    ImageFit imageFit = ImageFit::Cover;
 };
 
 } // namespace voidshell

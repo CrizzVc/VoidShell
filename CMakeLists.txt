@@ -17,6 +17,7 @@ add_executable(VoidShell WIN32
     src/ui/TrayIcon.cpp
     src/ui/WidgetManagerWindow.cpp
     src/widgets/ClockWidget.cpp
+    src/widgets/ImageWidget.cpp
     src/widgets/MusicWidget.cpp
 )
 
@@ -47,6 +48,7 @@ target_link_libraries(VoidShell PRIVATE
     gdi32
     kernel32
     comctl32
+    comdlg32
     dwmapi
     d2d1
     dwrite

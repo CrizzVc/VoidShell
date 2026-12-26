@@ -86,8 +86,13 @@ bool ConfigStore::Load(std::vector<ClockConfig>& outWidgets, std::uint32_t& outN
     auto flushCurrent = [&]() {
         if (inWidget) {
             current.opacity = std::clamp(current.opacity, 0.25f, 0.96f);
-            current.gridCols = std::clamp(current.gridCols, 1, 6);
-            current.gridRows = std::clamp(current.gridRows, 1, 6);
+            if (current.kind == WidgetKind::Image) {
+                current.gridCols = std::clamp(current.gridCols, kImageMinCells, kImageMaxCells);
+                current.gridRows = std::clamp(current.gridRows, kImageMinCells, kImageMaxCells);
+            } else {
+                current.gridCols = std::clamp(current.gridCols, 1, 6);
+                current.gridRows = std::clamp(current.gridRows, 1, 6);
+            }
             if (current.id == 0) {
                 current.id = ++maxSeenId;
             } else {
@@ -163,6 +168,10 @@ bool ConfigStore::Load(std::vector<ClockConfig>& outWidgets, std::uint32_t& outN
                 current.showSeconds = (val == "1" || val == "true");
             } else if (key == "show_date") {
                 current.showDate = (val == "1" || val == "true");
+            } else if (key == "image_path") {
+                current.imagePath = Utf8ToWide(val);
+            } else if (key == "image_fit") {
+                current.imageFit = ParseImageFit(Utf8ToWide(val));
             }
         } catch (...) {
             // Keep default value for malformed fields.
@@ -209,7 +218,12 @@ bool ConfigStore::Save(const std::vector<ClockConfig>& widgets, std::uint32_t ne
         out << "rows=" << w.gridRows << "\n";
         out << "use_24h=" << (w.use24Hour ? 1 : 0) << "\n";
         out << "show_seconds=" << (w.showSeconds ? 1 : 0) << "\n";
-        out << "show_date=" << (w.showDate ? 1 : 0) << "\n\n";
+        out << "show_date=" << (w.showDate ? 1 : 0) << "\n";
+        if (w.kind == WidgetKind::Image) {
+            out << "image_path=" << WideToUtf8(w.imagePath) << "\n";
+            out << "image_fit=" << WideToUtf8(ImageFitId(w.imageFit)) << "\n";
+        }
+        out << "\n";
     }
 
     return out.good();

@@ -8,11 +8,13 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "core/MediaMonitor.hpp"
 #include "widgets/ClockConfig.hpp"
 #include "widgets/ClockWidget.hpp"
+#include "widgets/ImageWidget.hpp"
 #include "widgets/MusicWidget.hpp"
 
 namespace voidshell {
@@ -38,6 +40,7 @@ public:
     struct Callbacks {
         std::function<std::vector<ClockConfig>()> getWidgets;
         std::function<std::uint32_t(WidgetKind kind, ClockStyle initialStyle, MusicStyle initialMusicStyle)> onAddWidget;
+        std::function<std::uint32_t(const std::wstring& imagePath)> onAddImageWidget;
         std::function<void(const ClockConfig& updated, bool sizeChanged)> onUpdateWidget;
         std::function<void(std::uint32_t id)> onRemoveWidget;
         std::function<void()> onRemoveAllWidgets;
@@ -77,13 +80,19 @@ private:
         BackToActive,
         AddWithStyle,
         AddMusicWidget,
+        AddImageWidget,
         OpenEditWidget,
         DeleteWidget,
         StyleOption,
         MusicStyleOption,
+        PickImage,
+        ClearImage,
+        ImageFitOption,
         AccentSwatch,
         OpacitySlider,
         SizeOption,
+        SizeColsOption,
+        SizeRowsOption,
         Toggle24Hour,
         ToggleSeconds,
         ToggleDate,
@@ -153,6 +162,14 @@ private:
     std::uint64_t previewArtVersion_ = 0;
     Microsoft::WRL::ComPtr<ID2D1Bitmap> previewArtBitmap_;
     Microsoft::WRL::ComPtr<ID2D1Bitmap> previewBlurredBitmap_;
+
+    struct PreviewImageEntry {
+        std::uint64_t stamp = 0;
+        Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;
+    };
+    std::unordered_map<std::wstring, PreviewImageEntry> previewImageCache_;
+
+    ID2D1Bitmap* GetPreviewImageBitmap(ID2D1RenderTarget* rt, const std::wstring& path);
 
     static constexpr UINT_PTR kPreviewTimerId = 3001;
 };

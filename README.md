@@ -8,10 +8,10 @@ Aplicación nativa para Windows (**C++20 + Direct2D/DirectWrite + Win32 API**) q
    - El proceso se ancla a una ventana oculta y a un icono en el área de notificación / **iconos ocultos** (`Shell_NotifyIconW`).
    - Puedes **quitar todos los widgets** del escritorio y VoidShell seguirá abierto en la bandeja para volver a agregar o editar widgets cuando quieras.
    - Click izquierdo / doble click en el icono de bandeja abre el **Gestor de widgets**.
-   - Click derecho ofrece acceso rápido a: *Abrir gestor*, *Agregar reloj*, *Reubicar iconos colisionando*, *Quitar todos los widgets* y *Salir*.
+   - Click derecho ofrece acceso rápido a: *Abrir gestor*, *Agregar reloj*, *Agregar reproductor de música*, *Agregar imagen...*, *Reubicar iconos colisionando*, *Quitar todos los widgets* y *Salir*.
 2. **Gestor de widgets (`src/ui/WidgetManagerWindow.*`)**
    - Navegación lateral con **`Home`**, **`Active Widgets`** (con contador de activos) y **`Settings`**.
-   - **`Home`:** sección **Wallpapers** (fila de tarjetas grises placeholder) y sección **Widgets** (tarjeta destacada del **Reproductor de Música** + cuadrícula 2×2 con los 4 diseños de reloj: `Minimal`, `Analógico`, `Split` y `Anillo`). Hacer click en uno lo agrega al escritorio y abre su vista de edición.
+   - **`Home`:** sección **Wallpapers** (fila de tarjetas grises placeholder) y sección **Widgets** (tarjeta destacada del **Reproductor de Música** + cuadrícula 2×2 con los 4 diseños de reloj: `Minimal`, `Analógico`, `Split` y `Anillo`, y tarjeta de **Imagen personalizada**). Hacer click en uno lo agrega al escritorio y abre su vista de edición.
    - **`Active Widgets`:** cuadrícula con todos los widgets activos en el escritorio; al presionar cualquiera se abre su vista de edición con vista previa en vivo, color de acento, slider de opacidad (`25%–96%`), tamaño en cuadrícula, posiciones rápidas y botón para quitarlo.
    - **`Settings`:** información del escritorio/cuadrícula (`SHELLDLL_DefView`, tamaño de celda, iconos detectados, `AutoArrange`), acciones rápidas (*Reubicar iconos colisionando*, *Abrir carpeta de configuración*, *Quitar todos los widgets*, *Salir*).
    - Al cerrar el gestor (`X`), la ventana se oculta y la app continúa ejecutándose en la bandeja.
@@ -24,8 +24,11 @@ Aplicación nativa para Windows (**C++20 + Direct2D/DirectWrite + Win32 API**) q
    - Usa `OpenProcess`, `VirtualAllocEx` y `ReadProcessMemory` sobre `explorer.exe` (64 bits) junto con `LVM_GETITEMSPACING`, `LVM_GETITEMPOSITION` y `LVM_SETITEMPOSITION`.
    - Ejecuta una **pasada de colisiones unificada** protegiendo simultáneamente las celdas de todos los widgets activos.
    - Escucha `EVENT_OBJECT_LOCATIONCHANGE` con `SetWinEventHook` filtrado por el PID de `explorer.exe` y reancla widgets + icono de bandeja ante reinicios de `explorer.exe` (`TaskbarCreated`).
-5. **Persistencia (`src/core/ConfigStore.*`)**
-   - Guarda la lista de widgets activos (incluso si está vacía), su estilo, color, opacidad, tamaño y posición en `%APPDATA%\VoidShell\widgets.ini`.
+5. **Widget de imagen personalizable (`src/widgets/ImageWidget.*`)**
+   - Carga imágenes locales (PNG, JPG, BMP, WEBP, GIF, TIFF, ICO...) con **WIC** y las dibuja en la tarjeta con `ID2D1Bitmap`, admitiendo ajustes **Cubrir**, **Contener** y **Estirar**.
+   - Ocupa de **2×2 a 4×4 casillas** (columnas y filas independientes), con opacidad y color de acento editables, selección de archivo, arrastrar-y-soltar una imagen sobre el widget y menú contextual.
+6. **Persistencia (`src/core/ConfigStore.*`)**
+   - Guarda la lista de widgets activos (incluso si está vacía), su estilo, color, opacidad, tamaño y posición en `%APPDATA%\VoidShell\widgets.ini`. Los `widgets.ini` anteriores siguen cargando sin cambios.
 
 ## Compilación
 

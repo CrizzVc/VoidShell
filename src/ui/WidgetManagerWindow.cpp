@@ -245,7 +245,27 @@ void WidgetManagerWindow::ReleaseRenderTarget() noexcept {
     previewArtBitmap_.Reset();
     previewBlurredBitmap_.Reset();
     previewArtVersion_ = 0;
+    previewImageCache_.clear();
     rt_.Reset();
+}
+
+ID2D1Bitmap* WidgetManagerWindow::GetPreviewImageBitmap(ID2D1RenderTarget* rt, const std::wstring& path) {
+    if (rt == nullptr || path.empty()) {
+        return nullptr;
+    }
+    const std::uint64_t stamp = ImageWidget::GetFileStamp(path);
+    auto it = previewImageCache_.find(path);
+    if (it != previewImageCache_.end() && it->second.stamp == stamp) {
+        return it->second.bitmap.Get();
+    }
+    if (previewImageCache_.size() >= 24) {
+        previewImageCache_.clear();
+    }
+    PreviewImageEntry entry;
+    entry.stamp = stamp;
+    entry.bitmap = ImageWidget::LoadBitmapFromFile(rt, path);
+    const auto [inserted, _] = previewImageCache_.insert_or_assign(path, std::move(entry));
+    return inserted->second.bitmap.Get();
 }
 
 void WidgetManagerWindow::SyncPreviewArtBitmap(ID2D1RenderTarget* rt, const MediaSnapshot& meta) {
@@ -396,6 +416,47 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
             Render();
         }
         break;
+    case HitKind::AddImageWidget:
+        if (callbacks_.onAddImageWidget) {
+            std::wstring path;
+            if (ImageWidget::PickImagePath(hwnd_, path)) {
+                const std::uint32_t newId = callbacks_.onAddImageWidget(path);
+                if (newId != 0) {
+                    selectedId_ = newId;
+                    SetPage(Page::EditWidget);
+                }
+            }
+            Render();
+        }
+        break;
+    case HitKind::PickImage: {
+        auto [ok, cfg] = findSelected();
+        if (ok && cfg.kind == WidgetKind::Image && callbacks_.onUpdateWidget) {
+            if (ImageWidget::PickImagePath(hwnd_, cfg.imagePath)) {
+                callbacks_.onUpdateWidget(cfg, false);
+            }
+            Render();
+        }
+        break;
+    }
+    case HitKind::ClearImage: {
+        auto [ok, cfg] = findSelected();
+        if (ok && cfg.kind == WidgetKind::Image && callbacks_.onUpdateWidget) {
+            cfg.imagePath.clear();
+            callbacks_.onUpdateWidget(cfg, false);
+            Render();
+        }
+        break;
+    }
+    case HitKind::ImageFitOption: {
+        auto [ok, cfg] = findSelected();
+        if (ok && cfg.kind == WidgetKind::Image && callbacks_.onUpdateWidget) {
+            cfg.imageFit = static_cast<ImageFit>(std::clamp(hit->value, 0, 2));
+            callbacks_.onUpdateWidget(cfg, false);
+            Render();
+        }
+        break;
+    }
     case HitKind::OpenEditWidget:
         selectedId_ = hit->id;
         SetPage(Page::EditWidget);
@@ -454,6 +515,24 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
                 callbacks_.onUpdateWidget(cfg, true);
                 Render();
             }
+        }
+        break;
+    }
+    case HitKind::SizeColsOption: {
+        auto [ok, cfg] = findSelected();
+        if (ok && cfg.kind == WidgetKind::Image && callbacks_.onUpdateWidget) {
+            cfg.gridCols = std::clamp(hit->value, kImageMinCells, kImageMaxCells);
+            callbacks_.onUpdateWidget(cfg, true);
+            Render();
+        }
+        break;
+    }
+    case HitKind::SizeRowsOption: {
+        auto [ok, cfg] = findSelected();
+        if (ok && cfg.kind == WidgetKind::Image && callbacks_.onUpdateWidget) {
+            cfg.gridRows = std::clamp(hit->value, kImageMinCells, kImageMaxCells);
+            callbacks_.onUpdateWidget(cfg, true);
+            Render();
         }
         break;
     }
@@ -842,7 +921,45 @@ void WidgetManagerWindow::DrawHomePage(
         hitRegions_.push_back({ cRect, HitKind::AddWithStyle, 0, i });
     }
 
-    const float totalHeight = (y + scrollY_) + 2.0f * (cardH + gridGap) + 22.0f;
+    // Image widget card (2x2 to 4x4 cells)
+    const float imgY = y + 2.0f * (cardH + gridGap);
+    const float imgCardH = 112.0f;
+    const D2D1_RECT_F imgRect = D2D1::RectF(left, imgY, right, imgY + imgCardH);
+    const bool imgHov = (hoveredKind_ == HitKind::AddImageWidget);
+    rt->FillRoundedRectangle(D2D1::RoundedRect(imgRect, 14.0f, 14.0f), imgHov ? cardHov.Get() : cardBg.Get());
+    rt->DrawRoundedRectangle(D2D1::RoundedRect(imgRect, 14.0f, 14.0f), imgHov ? accent.Get() : border.Get(), imgHov ? 1.6f : 1.0f);
+
+    ClockConfig imgPreviewCfg{};
+    imgPreviewCfg.kind = WidgetKind::Image;
+    imgPreviewCfg.opacity = 0.88f;
+    imgPreviewCfg.accentRgb = kAccentPalette[4].rgb;
+    ImageWidget::DrawImageCard(
+        rt,
+        dwriteFactory_,
+        D2D1::RectF(imgRect.left + 14.0f, imgRect.top + 12.0f, imgRect.left + 130.0f, imgRect.bottom - 12.0f),
+        imgPreviewCfg,
+        nullptr,
+        false,
+        false,
+        false
+    );
+
+    const float imgInfoL = imgRect.left + 146.0f;
+    const float imgInfoR = imgRect.right - 18.0f;
+    DrawTextStr(rt, L"Imagen personalizada", cardTitleFmt.Get(), D2D1::RectF(imgInfoL, imgRect.top + 16.0f, imgInfoR, imgRect.top + 40.0f), textMain.Get());
+    DrawTextStr(rt, L"Elige una imagen (PNG, JPG, WEBP...) y cúbrela de 2×2 a 4×4 casillas.", descFmt.Get(), D2D1::RectF(imgInfoL, imgRect.top + 42.0f, imgInfoR, imgRect.top + 74.0f), textSub.Get());
+
+    const D2D1_RECT_F imgPill = D2D1::RectF(imgInfoL, imgRect.bottom - 38.0f, imgInfoL + 130.0f, imgRect.bottom - 12.0f);
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> imgPillBg;
+    rt->CreateSolidColorBrush(
+        imgHov ? D2D1::ColorF(0.38f, 0.65f, 0.98f, 0.95f) : D2D1::ColorF(0.38f, 0.65f, 0.98f, 0.18f),
+        imgPillBg.GetAddressOf()
+    );
+    rt->FillRoundedRectangle(D2D1::RoundedRect(imgPill, 7.0f, 7.0f), imgPillBg.Get());
+    DrawTextStr(rt, L"+ Elegir imagen...", pillFmt.Get(), imgPill, imgHov ? textMain.Get() : accent.Get());
+    hitRegions_.push_back({ imgRect, HitKind::AddImageWidget, 0, 0 });
+
+    const float totalHeight = (imgY + scrollY_) + imgCardH + 22.0f;
     maxScrollY_ = std::max(0.0f, totalHeight - h);
     scrollY_ = std::clamp(scrollY_, 0.0f, maxScrollY_);
 }
@@ -944,6 +1061,17 @@ void WidgetManagerWindow::DrawActiveWidgetsPage(
                 false,
                 0.0f
             );
+        } else if (item.kind == WidgetKind::Image) {
+            ImageWidget::DrawImageCard(
+                rt,
+                dwriteFactory_,
+                D2D1::RectF(cRect.left + 14.0f, cRect.top + 14.0f, cRect.left + 132.0f, cRect.bottom - 14.0f),
+                item,
+                GetPreviewImageBitmap(rt_.Get(), item.imagePath),
+                false,
+                false,
+                false
+            );
         } else {
             ClockWidget::DrawClockCard(
                 rt,
@@ -964,6 +1092,13 @@ void WidgetManagerWindow::DrawActiveWidgetsPage(
         wchar_t meta1[80]{};
         if (item.kind == WidgetKind::Music) {
             std::swprintf(meta1, 80, L"Estilo: %s", MusicStyleName(item.musicStyle));
+        } else if (item.kind == WidgetKind::Image) {
+            const std::wstring fileName = ImageWidget::FileNameFromPath(item.imagePath);
+            if (fileName.empty()) {
+                std::swprintf(meta1, 80, L"Imagen: sin archivo");
+            } else {
+                std::swprintf(meta1, 80, L"Imagen: %.50s", fileName.c_str());
+            }
         } else {
             std::swprintf(meta1, 80, L"Estilo: %s", ClockStyleName(item.style));
         }
@@ -1017,6 +1152,7 @@ void WidgetManagerWindow::DrawEditWidgetPage(
     rt->CreateSolidColorBrush(D2D1::ColorF(0.99f, 0.56f, 0.62f, 1.0f), dangerText.GetAddressOf());
 
     const bool isMusic = (selected.kind == WidgetKind::Music);
+    const bool isImage = (selected.kind == WidgetKind::Image);
     const float pad = 30.0f;
     const float left = x0 + pad;
     const float right = x0 + w - pad;
@@ -1036,6 +1172,8 @@ void WidgetManagerWindow::DrawEditWidgetPage(
     wchar_t heading[128]{};
     if (isMusic) {
         std::swprintf(heading, 128, L"Editando %s  ·  %s", selected.name.c_str(), MusicStyleName(selected.musicStyle));
+    } else if (isImage) {
+        std::swprintf(heading, 128, L"Editando %s  ·  Imagen (%d×%d)", selected.name.c_str(), selected.gridCols, selected.gridRows);
     } else {
         std::swprintf(heading, 128, L"Editando %s  ·  %s", selected.name.c_str(), ClockStyleName(selected.style));
     }
@@ -1066,16 +1204,62 @@ void WidgetManagerWindow::DrawEditWidgetPage(
 
     if (isMusic) {
         MusicWidget::DrawMusicCard(rt, dwriteFactory_, prevBounds, selected, media, previewArtBitmap_.Get(), previewBlurredBitmap_.Get(), 0, false, false, false, 0.0f);
+    } else if (isImage) {
+        ImageWidget::DrawImageCard(
+            rt, dwriteFactory_, prevBounds, selected,
+            GetPreviewImageBitmap(rt_.Get(), selected.imagePath),
+            false, false, false
+        );
     } else {
         ClockWidget::DrawClockCard(rt, dwriteFactory_, prevBounds, selected, time, false, false, false);
     }
 
     float y = stageRect.bottom + 18.0f;
 
-    DrawTextStr(rt, L"ESTILO DE DISEÑO", secFmt.Get(), D2D1::RectF(left, y, right, y + 18.0f), textSub.Get());
+    DrawTextStr(rt, isImage ? L"IMAGEN Y AJUSTE" : L"ESTILO DE DISEÑO", secFmt.Get(), D2D1::RectF(left, y, right, y + 18.0f), textSub.Get());
     y += 22.0f;
 
-    if (isMusic) {
+    if (isImage) {
+        const float gap = 14.0f;
+        const float changeW = (contentW - gap) * 0.68f;
+
+        const std::wstring fileName = ImageWidget::FileNameFromPath(selected.imagePath);
+        auto fileNameFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_MEDIUM, 11.5f, DWRITE_TEXT_ALIGNMENT_TRAILING);
+        DrawTextStr(rt, fileName.empty() ? L"Ninguna imagen seleccionada" : fileName.c_str(),
+            fileNameFmt.Get(), D2D1::RectF(left, y, right, y + 18.0f), textSub.Get());
+
+        const float btnY = y + 22.0f;
+        const D2D1_RECT_F changeRect = D2D1::RectF(left, btnY, left + changeW, btnY + 32.0f);
+        const D2D1_RECT_F clearRect = D2D1::RectF(left + changeW + gap, btnY, right, btnY + 32.0f);
+        const bool changeHov = (hoveredKind_ == HitKind::PickImage);
+        const bool clearHov = (hoveredKind_ == HitKind::ClearImage);
+
+        rt->FillRoundedRectangle(D2D1::RoundedRect(changeRect, 8.0f, 8.0f), changeHov ? cardHov.Get() : cardBg.Get());
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(changeRect, 8.0f, 8.0f), changeHov ? accent.Get() : border.Get(), changeHov ? 1.5f : 1.0f);
+        DrawTextStr(rt, L"Cambiar imagen...", lblFmt.Get(), changeRect, changeHov ? textMain.Get() : accent.Get());
+        hitRegions_.push_back({ changeRect, HitKind::PickImage, selected.id, 0 });
+
+        rt->FillRoundedRectangle(D2D1::RoundedRect(clearRect, 8.0f, 8.0f), cardBg.Get());
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(clearRect, 8.0f, 8.0f), border.Get(), 1.0f);
+        DrawTextStr(rt, L"Quitar", lblFmt.Get(), clearRect, selected.imagePath.empty() ? textSub.Get() : (clearHov ? textMain.Get() : textSub.Get()));
+        if (!selected.imagePath.empty()) {
+            hitRegions_.push_back({ clearRect, HitKind::ClearImage, selected.id, 0 });
+        }
+
+        const float fitY = y + 62.0f;
+        const float fitW = (contentW - gap * 2.0f) / 3.0f;
+        for (int i = 0; i < 3; ++i) {
+            const auto fit = static_cast<ImageFit>(i);
+            const bool isActive = (selected.imageFit == fit);
+            const bool isHov = (hoveredKind_ == HitKind::ImageFitOption && hoveredValue_ == i);
+            const D2D1_RECT_F r = D2D1::RectF(left + i * (fitW + gap), fitY, left + i * (fitW + gap) + fitW, fitY + 32.0f);
+            rt->FillRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), isHov ? cardHov.Get() : cardBg.Get());
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), isActive ? accent.Get() : border.Get(), isActive ? 1.5f : 1.0f);
+            DrawTextStr(rt, ImageFitName(fit), lblFmt.Get(), r, isActive ? textMain.Get() : textSub.Get());
+            hitRegions_.push_back({ r, HitKind::ImageFitOption, selected.id, i });
+        }
+        y += 124.0f;
+    } else if (isMusic) {
         const float gap = 14.0f;
         const float styleCardW = (contentW - gap) * 0.5f;
         const float styleCardH = 104.0f;
@@ -1181,50 +1365,77 @@ void WidgetManagerWindow::DrawEditWidgetPage(
 
     // Size + Toggles
     y += 72.0f;
-    const int szCount = isMusic ? 4 : 3;
-    const SizePreset* szPresets = isMusic ? kMusicSizePresets : kClockSizePresets;
-    DrawTextStr(rt, L"TAMAÑO EN CUADRÍCULA", secFmt.Get(), D2D1::RectF(left, y, left + halfW, y + 18.0f), textSub.Get());
-    const float pillGap = 10.0f;
-    const float szW = (halfW - pillGap * static_cast<float>(szCount - 1)) / static_cast<float>(szCount);
-    for (int i = 0; i < szCount; ++i) {
-        const D2D1_RECT_F r = D2D1::RectF(left + i * (szW + pillGap), y + 24.0f, left + i * (szW + pillGap) + szW, y + 56.0f);
-        const bool isActive = (selected.gridCols == szPresets[i].cols && selected.gridRows == szPresets[i].rows);
-        const bool isHov = (hoveredKind_ == HitKind::SizeOption && hoveredValue_ == i);
-        rt->FillRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), isHov ? cardHov.Get() : cardBg.Get());
-        rt->DrawRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), isActive ? accent.Get() : border.Get(), isActive ? 1.5f : 1.0f);
-        DrawTextStr(rt, szPresets[i].label, lblFmt.Get(), r, isActive ? textMain.Get() : textSub.Get());
-        hitRegions_.push_back({ r, HitKind::SizeOption, selected.id, i });
-    }
+    if (isImage) {
+        const int dims[3] = { kImageMinCells, kImageMinCells + 1, kImageMaxCells };
+        const float pillGap = 10.0f;
+        const float dimW = (halfW - pillGap * 2.0f) / 3.0f;
+        DrawTextStr(rt, L"COLUMNAS (2–4)", secFmt.Get(), D2D1::RectF(left, y, left + halfW, y + 18.0f), textSub.Get());
+        DrawTextStr(rt, L"FILAS (2–4)", secFmt.Get(), D2D1::RectF(opLeft, y, right, y + 18.0f), textSub.Get());
 
-    if (!isMusic) {
-        DrawTextStr(rt, L"OPCIONES", secFmt.Get(), D2D1::RectF(opLeft, y, right, y + 18.0f), textSub.Get());
-        struct ToggleItem {
-            HitKind kind;
-            const wchar_t* label;
-            bool on;
-        };
-        const ToggleItem toggles[3] = {
-            { HitKind::Toggle24Hour,  L"24 h",     selected.use24Hour },
-            { HitKind::ToggleSeconds, L"Segundos", selected.showSeconds },
-            { HitKind::ToggleDate,    L"Fecha",    selected.showDate }
-        };
-        const float tgW = (halfW - pillGap * 2.0f) / 3.0f;
         for (int i = 0; i < 3; ++i) {
-            const D2D1_RECT_F r = D2D1::RectF(opLeft + i * (tgW + pillGap), y + 24.0f, opLeft + i * (tgW + pillGap) + tgW, y + 56.0f);
-            const bool isHov = (hoveredKind_ == toggles[i].kind);
-            rt->FillRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), isHov ? cardHov.Get() : cardBg.Get());
-            rt->DrawRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), toggles[i].on ? accent.Get() : border.Get(), toggles[i].on ? 1.5f : 1.0f);
-            DrawTextStr(rt, toggles[i].label, lblFmt.Get(), r, toggles[i].on ? textMain.Get() : textSub.Get());
-            hitRegions_.push_back({ r, toggles[i].kind, selected.id, 0 });
+            const wchar_t label[4] = { static_cast<wchar_t>(L'0' + dims[i]), L'\0' };
+            const D2D1_RECT_F colsR = D2D1::RectF(left + i * (dimW + pillGap), y + 24.0f, left + i * (dimW + pillGap) + dimW, y + 56.0f);
+            const bool colsActive = (selected.gridCols == dims[i]);
+            const bool colsHov = (hoveredKind_ == HitKind::SizeColsOption && hoveredValue_ == dims[i]);
+            rt->FillRoundedRectangle(D2D1::RoundedRect(colsR, 8.0f, 8.0f), colsHov ? cardHov.Get() : cardBg.Get());
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(colsR, 8.0f, 8.0f), colsActive ? accent.Get() : border.Get(), colsActive ? 1.5f : 1.0f);
+            DrawTextStr(rt, label, lblFmt.Get(), colsR, colsActive ? textMain.Get() : textSub.Get());
+            hitRegions_.push_back({ colsR, HitKind::SizeColsOption, selected.id, dims[i] });
+
+            const D2D1_RECT_F rowsR = D2D1::RectF(opLeft + i * (dimW + pillGap), y + 24.0f, opLeft + i * (dimW + pillGap) + dimW, y + 56.0f);
+            const bool rowsActive = (selected.gridRows == dims[i]);
+            const bool rowsHov = (hoveredKind_ == HitKind::SizeRowsOption && hoveredValue_ == dims[i]);
+            rt->FillRoundedRectangle(D2D1::RoundedRect(rowsR, 8.0f, 8.0f), rowsHov ? cardHov.Get() : cardBg.Get());
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(rowsR, 8.0f, 8.0f), rowsActive ? accent.Get() : border.Get(), rowsActive ? 1.5f : 1.0f);
+            DrawTextStr(rt, label, lblFmt.Get(), rowsR, rowsActive ? textMain.Get() : textSub.Get());
+            hitRegions_.push_back({ rowsR, HitKind::SizeRowsOption, selected.id, dims[i] });
         }
     } else {
-        DrawTextStr(rt, L"FONDO Y APARIENCIA", secFmt.Get(), D2D1::RectF(opLeft, y, right, y + 18.0f), textSub.Get());
-        const D2D1_RECT_F blurToggle = D2D1::RectF(opLeft, y + 24.0f, right, y + 56.0f);
-        const bool isHov = (hoveredKind_ == HitKind::ToggleBlurBg);
-        rt->FillRoundedRectangle(D2D1::RoundedRect(blurToggle, 8.0f, 8.0f), isHov ? cardHov.Get() : cardBg.Get());
-        rt->DrawRoundedRectangle(D2D1::RoundedRect(blurToggle, 8.0f, 8.0f), selected.blurArtBackground ? accent.Get() : border.Get(), selected.blurArtBackground ? 1.5f : 1.0f);
-        DrawTextStr(rt, selected.blurArtBackground ? L"Portada difuminada: Activa" : L"Portada difuminada: Inactiva", lblFmt.Get(), blurToggle, selected.blurArtBackground ? textMain.Get() : textSub.Get());
-        hitRegions_.push_back({ blurToggle, HitKind::ToggleBlurBg, selected.id, 0 });
+        const int szCount = isMusic ? 4 : 3;
+        const SizePreset* szPresets = isMusic ? kMusicSizePresets : kClockSizePresets;
+        DrawTextStr(rt, L"TAMAÑO EN CUADRÍCULA", secFmt.Get(), D2D1::RectF(left, y, left + halfW, y + 18.0f), textSub.Get());
+        const float pillGap = 10.0f;
+        const float szW = (halfW - pillGap * static_cast<float>(szCount - 1)) / static_cast<float>(szCount);
+        for (int i = 0; i < szCount; ++i) {
+            const D2D1_RECT_F r = D2D1::RectF(left + i * (szW + pillGap), y + 24.0f, left + i * (szW + pillGap) + szW, y + 56.0f);
+            const bool isActive = (selected.gridCols == szPresets[i].cols && selected.gridRows == szPresets[i].rows);
+            const bool isHov = (hoveredKind_ == HitKind::SizeOption && hoveredValue_ == i);
+            rt->FillRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), isHov ? cardHov.Get() : cardBg.Get());
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), isActive ? accent.Get() : border.Get(), isActive ? 1.5f : 1.0f);
+            DrawTextStr(rt, szPresets[i].label, lblFmt.Get(), r, isActive ? textMain.Get() : textSub.Get());
+            hitRegions_.push_back({ r, HitKind::SizeOption, selected.id, i });
+        }
+
+        if (!isMusic) {
+            DrawTextStr(rt, L"OPCIONES", secFmt.Get(), D2D1::RectF(opLeft, y, right, y + 18.0f), textSub.Get());
+            struct ToggleItem {
+                HitKind kind;
+                const wchar_t* label;
+                bool on;
+            };
+            const ToggleItem toggles[3] = {
+                { HitKind::Toggle24Hour,  L"24 h",     selected.use24Hour },
+                { HitKind::ToggleSeconds, L"Segundos", selected.showSeconds },
+                { HitKind::ToggleDate,    L"Fecha",    selected.showDate }
+            };
+            const float tgW = (halfW - pillGap * 2.0f) / 3.0f;
+            for (int i = 0; i < 3; ++i) {
+                const D2D1_RECT_F r = D2D1::RectF(opLeft + i * (tgW + pillGap), y + 24.0f, opLeft + i * (tgW + pillGap) + tgW, y + 56.0f);
+                const bool isHov = (hoveredKind_ == toggles[i].kind);
+                rt->FillRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), isHov ? cardHov.Get() : cardBg.Get());
+                rt->DrawRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), toggles[i].on ? accent.Get() : border.Get(), toggles[i].on ? 1.5f : 1.0f);
+                DrawTextStr(rt, toggles[i].label, lblFmt.Get(), r, toggles[i].on ? textMain.Get() : textSub.Get());
+                hitRegions_.push_back({ r, toggles[i].kind, selected.id, 0 });
+            }
+        } else {
+            DrawTextStr(rt, L"FONDO Y APARIENCIA", secFmt.Get(), D2D1::RectF(opLeft, y, right, y + 18.0f), textSub.Get());
+            const D2D1_RECT_F blurToggle = D2D1::RectF(opLeft, y + 24.0f, right, y + 56.0f);
+            const bool isHov = (hoveredKind_ == HitKind::ToggleBlurBg);
+            rt->FillRoundedRectangle(D2D1::RoundedRect(blurToggle, 8.0f, 8.0f), isHov ? cardHov.Get() : cardBg.Get());
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(blurToggle, 8.0f, 8.0f), selected.blurArtBackground ? accent.Get() : border.Get(), selected.blurArtBackground ? 1.5f : 1.0f);
+            DrawTextStr(rt, selected.blurArtBackground ? L"Portada difuminada: Activa" : L"Portada difuminada: Inactiva", lblFmt.Get(), blurToggle, selected.blurArtBackground ? textMain.Get() : textSub.Get());
+            hitRegions_.push_back({ blurToggle, HitKind::ToggleBlurBg, selected.id, 0 });
+        }
     }
 
     // Bottom actions
