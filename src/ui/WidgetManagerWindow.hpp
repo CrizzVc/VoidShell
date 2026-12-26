@@ -10,8 +10,10 @@
 #include <string>
 #include <vector>
 
+#include "core/MediaMonitor.hpp"
 #include "widgets/ClockConfig.hpp"
 #include "widgets/ClockWidget.hpp"
+#include "widgets/MusicWidget.hpp"
 
 namespace voidshell {
 
@@ -35,7 +37,7 @@ public:
 
     struct Callbacks {
         std::function<std::vector<ClockConfig>()> getWidgets;
-        std::function<std::uint32_t(ClockStyle initialStyle)> onAddWidget;
+        std::function<std::uint32_t(WidgetKind kind, ClockStyle initialStyle, MusicStyle initialMusicStyle)> onAddWidget;
         std::function<void(const ClockConfig& updated, bool sizeChanged)> onUpdateWidget;
         std::function<void(std::uint32_t id)> onRemoveWidget;
         std::function<void()> onRemoveAllWidgets;
@@ -45,6 +47,7 @@ public:
         std::function<void()> onExitApp;
         std::function<SIZE()> getCellSize;
         std::function<ManagerDiagnostics()> getDiagnostics;
+        MediaMonitor* mediaMonitor = nullptr;
     };
 
     WidgetManagerWindow(ID2D1Factory* d2dFactory, IDWriteFactory* dwriteFactory, Callbacks callbacks);
@@ -73,15 +76,18 @@ private:
         GoHome,
         BackToActive,
         AddWithStyle,
+        AddMusicWidget,
         OpenEditWidget,
         DeleteWidget,
         StyleOption,
+        MusicStyleOption,
         AccentSwatch,
         OpacitySlider,
         SizeOption,
         Toggle24Hour,
         ToggleSeconds,
         ToggleDate,
+        ToggleBlurBg,
         SnapPreset,
         RemoveSelected,
         ResolveCollisions,
@@ -105,10 +111,11 @@ private:
     void Render();
 
     void DrawSidebar(ID2D1HwndRenderTarget* rt, float w, float h, std::size_t activeCount);
-    void DrawHomePage(ID2D1HwndRenderTarget* rt, float x0, float w, float h, const ClockTimeSnapshot& time);
-    void DrawActiveWidgetsPage(ID2D1HwndRenderTarget* rt, float x0, float w, float h, const std::vector<ClockConfig>& widgets, const ClockTimeSnapshot& time);
-    void DrawEditWidgetPage(ID2D1HwndRenderTarget* rt, float x0, float w, float h, const ClockConfig& selected, const ClockTimeSnapshot& time);
+    void DrawHomePage(ID2D1HwndRenderTarget* rt, float x0, float w, float h, const ClockTimeSnapshot& time, const MediaSnapshot& media);
+    void DrawActiveWidgetsPage(ID2D1HwndRenderTarget* rt, float x0, float w, float h, const std::vector<ClockConfig>& widgets, const ClockTimeSnapshot& time, const MediaSnapshot& media);
+    void DrawEditWidgetPage(ID2D1HwndRenderTarget* rt, float x0, float w, float h, const ClockConfig& selected, const ClockTimeSnapshot& time, const MediaSnapshot& media);
     void DrawSettingsPage(ID2D1HwndRenderTarget* rt, float x0, float w, float h, std::size_t activeCount);
+    void SyncPreviewArtBitmap(ID2D1RenderTarget* rt, const MediaSnapshot& meta);
 
     void DrawHomeIcon(ID2D1RenderTarget* rt, float cx, float cy, ID2D1Brush* brush);
     void DrawGridIcon(ID2D1RenderTarget* rt, float cx, float cy, ID2D1Brush* brush);
@@ -142,6 +149,10 @@ private:
     bool trackingMouseLeave_ = false;
     bool draggingOpacity_ = false;
     D2D1_RECT_F opacityTrackRect_{};
+
+    std::uint64_t previewArtVersion_ = 0;
+    Microsoft::WRL::ComPtr<ID2D1Bitmap> previewArtBitmap_;
+    Microsoft::WRL::ComPtr<ID2D1Bitmap> previewBlurredBitmap_;
 
     static constexpr UINT_PTR kPreviewTimerId = 3001;
 };

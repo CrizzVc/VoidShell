@@ -42,6 +42,7 @@ protected:
     virtual void OnDeviceResourcesCreated(ID2D1DCRenderTarget* /*rt*/) {}
     virtual void OnDeviceResourcesDiscarded() {}
     virtual void OnClick(POINT /*clientPt*/) {}
+    virtual void OnPointerMove(POINT /*clientPt*/) {}
     virtual void OnContextMenu(POINT /*screenPt*/) {}
     virtual void OnTimer(UINT_PTR /*timerId*/) {}
     virtual void OnHoverChanged(bool /*hovered*/) {}

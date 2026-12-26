@@ -11,11 +11,13 @@ add_executable(VoidShell WIN32
     src/core/ConfigStore.cpp
     src/core/DesktopHost.cpp
     src/core/IconGridManager.cpp
+    src/core/MediaMonitor.cpp
     src/core/WinEventWatcher.cpp
     src/ui/LayeredWidget.cpp
     src/ui/TrayIcon.cpp
     src/ui/WidgetManagerWindow.cpp
     src/widgets/ClockWidget.cpp
+    src/widgets/MusicWidget.cpp
 )
 
 target_include_directories(VoidShell PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -36,6 +38,7 @@ if(MSVC)
         /Zc:__cplusplus
         /utf-8
     )
+    set_source_files_properties(src/core/MediaMonitor.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
     target_link_options(VoidShell PRIVATE /MANIFEST:NO)
 endif()
 
@@ -49,4 +52,6 @@ target_link_libraries(VoidShell PRIVATE
     dwrite
     ole32
     shell32
+    windowscodecs
+    windowsapp
 )

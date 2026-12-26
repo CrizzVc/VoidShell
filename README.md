@@ -11,16 +11,20 @@ Aplicación nativa para Windows (**C++20 + Direct2D/DirectWrite + Win32 API**) q
    - Click derecho ofrece acceso rápido a: *Abrir gestor*, *Agregar reloj*, *Reubicar iconos colisionando*, *Quitar todos los widgets* y *Salir*.
 2. **Gestor de widgets (`src/ui/WidgetManagerWindow.*`)**
    - Navegación lateral con **`Home`**, **`Active Widgets`** (con contador de activos) y **`Settings`**.
-   - **`Home`:** sección **Wallpapers** (fila de tarjetas grises placeholder) y sección **Widgets** (cuadrícula con los 4 diseños disponibles de reloj: `Minimal`, `Analógico`, `Split` y `Anillo`). Hacer click en uno lo agrega al escritorio y abre su vista de edición.
-   - **`Active Widgets`:** cuadrícula con todos los widgets activos en el escritorio; al presionar cualquiera se abre su vista de edición con vista previa en vivo (`ClockWidget::DrawClockCard(...)`), selector de estilo, color de acento (6 tonos), slider de opacidad (`25%–96%`), tamaño (`2×2`, `3×2`, `4×2`), opciones (`24 h`, `Segundos`, `Fecha`), posiciones rápidas y botón para quitarlo.
+   - **`Home`:** sección **Wallpapers** (fila de tarjetas grises placeholder) y sección **Widgets** (tarjeta destacada del **Reproductor de Música** + cuadrícula 2×2 con los 4 diseños de reloj: `Minimal`, `Analógico`, `Split` y `Anillo`). Hacer click en uno lo agrega al escritorio y abre su vista de edición.
+   - **`Active Widgets`:** cuadrícula con todos los widgets activos en el escritorio; al presionar cualquiera se abre su vista de edición con vista previa en vivo, color de acento, slider de opacidad (`25%–96%`), tamaño en cuadrícula, posiciones rápidas y botón para quitarlo.
    - **`Settings`:** información del escritorio/cuadrícula (`SHELLDLL_DefView`, tamaño de celda, iconos detectados, `AutoArrange`), acciones rápidas (*Reubicar iconos colisionando*, *Abrir carpeta de configuración*, *Quitar todos los widgets*, *Salir*).
    - Al cerrar el gestor (`X`), la ventana se oculta y la app continúa ejecutándose en la bandeja.
-3. **Anclaje y colisiones (`src/core/DesktopHost.*`, `src/core/IconGridManager.*`, `src/core/WinEventWatcher.*`)**
+3. **Reproductor de música en tiempo real (`src/core/MediaMonitor.*`, `src/widgets/MusicWidget.*`)**
+   - Usa la API nativa **WinRT GSMTC** (`GlobalSystemMediaTransportControlsSessionManager`) en un hilo MTA dedicado para detectar automáticamente **Spotify, YouTube Music, Chrome/Edge, Apple Music, VLC**, etc.
+   - Decodifica la carátula del álbum con **WIC** (`IWICImagingFactory`) a `BGRA` premultiplicado y la renderiza en caché como `ID2D1Bitmap`.
+   - Controles interactivos: **Anterior**, **Play/Pause**, **Siguiente**, **seek** en la barra de progreso e icono de salida de audio (`ms-settings:sound`), más indicador animado de 5 puntos/barras cuando está reproduciendo.
+4. **Anclaje y colisiones (`src/core/DesktopHost.*`, `src/core/IconGridManager.*`, `src/core/WinEventWatcher.*`)**
    - Localiza `SHELLDLL_DefView` (`Progman` o `WorkerW`) y su hijo `SysListView32` (`FolderView`) y ancla cada widget con `SetParent(hwndWidget, hwndDefView)` para sobrevivir a `Win + D`.
    - Usa `OpenProcess`, `VirtualAllocEx` y `ReadProcessMemory` sobre `explorer.exe` (64 bits) junto con `LVM_GETITEMSPACING`, `LVM_GETITEMPOSITION` y `LVM_SETITEMPOSITION`.
    - Ejecuta una **pasada de colisiones unificada** protegiendo simultáneamente las celdas de todos los widgets activos.
    - Escucha `EVENT_OBJECT_LOCATIONCHANGE` con `SetWinEventHook` filtrado por el PID de `explorer.exe` y reancla widgets + icono de bandeja ante reinicios de `explorer.exe` (`TaskbarCreated`).
-4. **Persistencia (`src/core/ConfigStore.*`)**
+5. **Persistencia (`src/core/ConfigStore.*`)**
    - Guarda la lista de widgets activos (incluso si está vacía), su estilo, color, opacidad, tamaño y posición en `%APPDATA%\VoidShell\widgets.ini`.
 
 ## Compilación

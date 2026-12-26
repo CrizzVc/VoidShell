@@ -135,10 +135,16 @@ bool ConfigStore::Load(std::vector<ClockConfig>& outWidgets, std::uint32_t& outN
         try {
             if (key == "id") {
                 current.id = static_cast<std::uint32_t>(std::stoul(val));
+            } else if (key == "kind") {
+                current.kind = ParseWidgetKind(Utf8ToWide(val));
             } else if (key == "name") {
                 current.name = Utf8ToWide(val);
             } else if (key == "style") {
                 current.style = ParseClockStyle(Utf8ToWide(val));
+            } else if (key == "music_style") {
+                current.musicStyle = ParseMusicStyle(Utf8ToWide(val));
+            } else if (key == "blur_bg") {
+                current.blurArtBackground = (val == "1" || val == "true");
             } else if (key == "accent") {
                 current.accentRgb = static_cast<std::uint32_t>(std::stoul(val, nullptr, 16)) & 0xFFFFFFu;
             } else if (key == "opacity") {
@@ -190,8 +196,11 @@ bool ConfigStore::Save(const std::vector<ClockConfig>& widgets, std::uint32_t ne
 
         out << "[widget]\n";
         out << "id=" << w.id << "\n";
+        out << "kind=" << WideToUtf8(WidgetKindId(w.kind)) << "\n";
         out << "name=" << WideToUtf8(w.name) << "\n";
         out << "style=" << WideToUtf8(ClockStyleId(w.style)) << "\n";
+        out << "music_style=" << WideToUtf8(MusicStyleId(w.musicStyle)) << "\n";
+        out << "blur_bg=" << (w.blurArtBackground ? 1 : 0) << "\n";
         out << "accent=" << WideToUtf8(accentBuf) << "\n";
         out << "opacity=" << w.opacity << "\n";
         out << "col=" << w.gridCol << "\n";

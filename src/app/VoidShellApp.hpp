@@ -11,11 +11,13 @@
 
 #include "core/DesktopHost.hpp"
 #include "core/IconGridManager.hpp"
+#include "core/MediaMonitor.hpp"
 #include "core/WinEventWatcher.hpp"
 #include "ui/TrayIcon.hpp"
 #include "ui/WidgetManagerWindow.hpp"
 #include "widgets/ClockConfig.hpp"
 #include "widgets/ClockWidget.hpp"
+#include "widgets/MusicWidget.hpp"
 
 namespace voidshell {
 
@@ -31,6 +33,48 @@ public:
     int Run();
 
 private:
+    struct ActiveWidgetEntry {
+        std::unique_ptr<ClockWidget> clock;
+        std::unique_ptr<MusicWidget> music;
+
+        LayeredWidget* base() const noexcept {
+            if (clock) return clock.get();
+            return music.get();
+        }
+        const ClockConfig& config() const noexcept {
+            if (clock) return clock->config();
+            return music->config();
+        }
+        HWND hwnd() const noexcept {
+            return base() ? base()->hwnd() : nullptr;
+        }
+        bool isDragging() const noexcept {
+            return base() ? base()->isDragging() : false;
+        }
+        void SetGridCell(int col, int row) noexcept {
+            if (clock) clock->SetGridCell(col, row);
+            if (music) music->SetGridCell(col, row);
+        }
+        void SetStatusInfo(ClockStatusInfo info) {
+            if (clock) clock->SetStatusInfo(std::move(info));
+            if (music) music->SetStatusInfo(std::move(info));
+        }
+        void SetConfig(const ClockConfig& cfg, bool redraw) {
+            if (clock) clock->SetConfig(cfg, redraw);
+            if (music) music->SetConfig(cfg, redraw);
+        }
+        void StopAndDestroy() noexcept {
+            if (clock) {
+                clock->StopClockTimer();
+                clock->Destroy();
+            }
+            if (music) {
+                music->StopMusicTimer();
+                music->Destroy();
+            }
+        }
+    };
+
     static LRESULT CALLBACK HostWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
     LRESULT HandleHostMessage(UINT msg, WPARAM wParam, LPARAM lParam);
 
@@ -40,18 +84,18 @@ private:
     void UpdateTrayTooltip();
     void ShowTrayContextMenu();
 
-    ClockWidget* FindWidget(std::uint32_t id) const noexcept;
+    ActiveWidgetEntry* FindWidget(std::uint32_t id) noexcept;
     std::vector<ClockConfig> GetWidgetConfigs() const;
     std::vector<RECT> CollectProtectedRects(std::uint32_t excludeId = 0) const;
 
     CellCoord ComputePresetCell(ClockSnapPreset preset, int cols, int rows) const noexcept;
     bool SpawnWidget(const ClockConfig& config, bool resolveCollisions);
-    std::uint32_t AddNewWidget(ClockStyle initialStyle);
+    std::uint32_t AddNewWidget(WidgetKind kind, ClockStyle initialStyle, MusicStyle initialMusicStyle);
     void UpdateWidgetConfig(const ClockConfig& updated, bool sizeChanged);
     void RemoveWidget(std::uint32_t id);
     void RemoveAllWidgets();
     void SnapWidget(std::uint32_t id, ClockSnapPreset preset);
-    void ApplyWidgetPlacement(ClockWidget* widget, CellCoord cell, bool resolveCollisions);
+    void ApplyWidgetPlacement(ActiveWidgetEntry* entry, CellCoord cell, bool resolveCollisions);
     void RunUnifiedCollisionPass();
     void UpdateAllWidgetStatuses();
     void ReattachAfterExplorerRestart();
@@ -70,9 +114,10 @@ private:
     DesktopHost desktopHost_;
     IconGridManager grid_;
     WinEventWatcher watcher_;
+    MediaMonitor mediaMonitor_;
     TrayIcon trayIcon_;
     std::unique_ptr<WidgetManagerWindow> manager_;
-    std::vector<std::unique_ptr<ClockWidget>> widgets_;
+    std::vector<ActiveWidgetEntry> widgets_;
 
     static constexpr UINT WM_TRAY_ICON = WM_APP + 10;
     static constexpr UINT WM_DESKTOP_ICON_EVENT = WM_APP + 42;

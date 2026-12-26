@@ -61,10 +61,16 @@ struct SizePreset {
     const wchar_t* label;
 };
 
-constexpr SizePreset kSizePresets[] = {
+constexpr SizePreset kClockSizePresets[] = {
     { 2, 2, L"2×2" },
     { 3, 2, L"3×2" },
     { 4, 2, L"4×2" }
+};
+
+constexpr SizePreset kMusicSizePresets[] = {
+    { 3, 2, L"3×2" },
+    { 4, 2, L"4×2" },
+    { 5, 2, L"5×2" }
 };
 
 struct SnapOption {
@@ -235,7 +241,44 @@ bool WidgetManagerWindow::EnsureRenderTarget() {
 }
 
 void WidgetManagerWindow::ReleaseRenderTarget() noexcept {
+    previewArtBitmap_.Reset();
+    previewBlurredBitmap_.Reset();
+    previewArtVersion_ = 0;
     rt_.Reset();
+}
+
+void WidgetManagerWindow::SyncPreviewArtBitmap(ID2D1RenderTarget* rt, const MediaSnapshot& meta) {
+    if (!callbacks_.mediaMonitor || meta.artVersion == previewArtVersion_) {
+        return;
+    }
+    previewArtVersion_ = meta.artVersion;
+    previewArtBitmap_.Reset();
+    previewBlurredBitmap_.Reset();
+
+    const MediaSnapshot full = callbacks_.mediaMonitor->GetSnapshot();
+    const D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(
+        D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED)
+    );
+
+    if (full.artWidth > 0 && full.artHeight > 0 && !full.artBgra.empty()) {
+        rt->CreateBitmap(
+            D2D1::SizeU(static_cast<UINT32>(full.artWidth), static_cast<UINT32>(full.artHeight)),
+            full.artBgra.data(),
+            static_cast<UINT32>(full.artWidth * 4),
+            props,
+            previewArtBitmap_.ReleaseAndGetAddressOf()
+        );
+    }
+
+    if (full.blurredWidth > 0 && full.blurredHeight > 0 && !full.blurredBgra.empty()) {
+        rt->CreateBitmap(
+            D2D1::SizeU(static_cast<UINT32>(full.blurredWidth), static_cast<UINT32>(full.blurredHeight)),
+            full.blurredBgra.data(),
+            static_cast<UINT32>(full.blurredWidth * 4),
+            props,
+            previewBlurredBitmap_.ReleaseAndGetAddressOf()
+        );
+    }
 }
 
 bool WidgetManagerWindow::PtInRectF(const D2D1_RECT_F& r, D2D1_POINT_2F pt) noexcept {
@@ -334,7 +377,17 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
         break;
     case HitKind::AddWithStyle:
         if (callbacks_.onAddWidget) {
-            const std::uint32_t newId = callbacks_.onAddWidget(static_cast<ClockStyle>(hit->value));
+            const std::uint32_t newId = callbacks_.onAddWidget(WidgetKind::Clock, static_cast<ClockStyle>(hit->value), MusicStyle::ClassicDark);
+            if (newId != 0) {
+                selectedId_ = newId;
+                SetPage(Page::EditWidget);
+            }
+            Render();
+        }
+        break;
+    case HitKind::AddMusicWidget:
+        if (callbacks_.onAddWidget) {
+            const std::uint32_t newId = callbacks_.onAddWidget(WidgetKind::Music, ClockStyle::Minimal, static_cast<MusicStyle>(hit->value));
             if (newId != 0) {
                 selectedId_ = newId;
                 SetPage(Page::EditWidget);
@@ -368,6 +421,15 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
         }
         break;
     }
+    case HitKind::MusicStyleOption: {
+        auto [ok, cfg] = findSelected();
+        if (ok && callbacks_.onUpdateWidget) {
+            cfg.musicStyle = static_cast<MusicStyle>(hit->value);
+            callbacks_.onUpdateWidget(cfg, false);
+            Render();
+        }
+        break;
+    }
     case HitKind::AccentSwatch: {
         auto [ok, cfg] = findSelected();
         if (ok && callbacks_.onUpdateWidget && hit->value >= 0 && hit->value < kAccentPaletteCount) {
@@ -383,8 +445,9 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
     case HitKind::SizeOption: {
         auto [ok, cfg] = findSelected();
         if (ok && callbacks_.onUpdateWidget && hit->value >= 0 && hit->value < 3) {
-            cfg.gridCols = kSizePresets[hit->value].cols;
-            cfg.gridRows = kSizePresets[hit->value].rows;
+            const auto& presets = (cfg.kind == WidgetKind::Music) ? kMusicSizePresets : kClockSizePresets;
+            cfg.gridCols = presets[hit->value].cols;
+            cfg.gridRows = presets[hit->value].rows;
             callbacks_.onUpdateWidget(cfg, true);
             Render();
         }
@@ -412,6 +475,15 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
         auto [ok, cfg] = findSelected();
         if (ok && callbacks_.onUpdateWidget) {
             cfg.showDate = !cfg.showDate;
+            callbacks_.onUpdateWidget(cfg, false);
+            Render();
+        }
+        break;
+    }
+    case HitKind::ToggleBlurBg: {
+        auto [ok, cfg] = findSelected();
+        if (ok && callbacks_.onUpdateWidget) {
+            cfg.blurArtBackground = !cfg.blurArtBackground;
             callbacks_.onUpdateWidget(cfg, false);
             Render();
         }
@@ -509,6 +581,8 @@ void WidgetManagerWindow::Render() {
     }
 
     const ClockTimeSnapshot time = ClockWidget::CaptureLocalTime(selected ? selected->use24Hour : true);
+    const MediaSnapshot media = callbacks_.mediaMonitor ? callbacks_.mediaMonitor->GetMetadataSnapshot() : MediaSnapshot{};
+    SyncPreviewArtBitmap(rt_.Get(), media);
 
     rt_->BeginDraw();
     rt_->Clear(D2D1::ColorF(0.055f, 0.067f, 0.090f, 1.0f)); // #0E1117
@@ -518,14 +592,14 @@ void WidgetManagerWindow::Render() {
     const float contentW = w - kSidebarWidth;
     switch (page_) {
     case Page::Home:
-        DrawHomePage(rt_.Get(), kSidebarWidth, contentW, h, time);
+        DrawHomePage(rt_.Get(), kSidebarWidth, contentW, h, time, media);
         break;
     case Page::ActiveWidgets:
-        DrawActiveWidgetsPage(rt_.Get(), kSidebarWidth, contentW, h, widgets, time);
+        DrawActiveWidgetsPage(rt_.Get(), kSidebarWidth, contentW, h, widgets, time, media);
         break;
     case Page::EditWidget:
         if (selected != nullptr) {
-            DrawEditWidgetPage(rt_.Get(), kSidebarWidth, contentW, h, *selected, time);
+            DrawEditWidgetPage(rt_.Get(), kSidebarWidth, contentW, h, *selected, time, media);
         }
         break;
     case Page::Settings:
@@ -617,7 +691,8 @@ void WidgetManagerWindow::DrawHomePage(
     float x0,
     float w,
     float h,
-    const ClockTimeSnapshot& time
+    const ClockTimeSnapshot& time,
+    const MediaSnapshot& media
 ) {
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> textMain, textSub, wallCard, wallBorder, cardBg, cardHov, border, accent;
     rt->CreateSolidColorBrush(D2D1::ColorF(0.95f, 0.96f, 0.98f, 1.0f), textMain.GetAddressOf());
@@ -632,8 +707,8 @@ void WidgetManagerWindow::DrawHomePage(
     auto secTitleFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_SEMI_BOLD, 22.0f);
     auto chevronFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_REGULAR, 20.0f);
     auto cardTitleFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 14.0f);
-    auto cardSubFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_REGULAR, 11.5f);
     auto pillFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.5f, DWRITE_TEXT_ALIGNMENT_CENTER);
+    auto descFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_REGULAR, 11.5f, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, false);
 
     const float padX = 30.0f;
     const float left = x0 + padX;
@@ -649,7 +724,7 @@ void WidgetManagerWindow::DrawHomePage(
 
     const float wallGap = 16.0f;
     const float wallCardW = (contentW - wallGap * 2.0f) / 3.0f;
-    const float wallCardH = 152.0f;
+    const float wallCardH = 148.0f;
     for (int i = 0; i < 3; ++i) {
         const float cx = left + i * (wallCardW + wallGap);
         const D2D1_ROUNDED_RECT rr = D2D1::RoundedRect(D2D1::RectF(cx, y, cx + wallCardW, y + wallCardH), 14.0f, 14.0f);
@@ -657,16 +732,64 @@ void WidgetManagerWindow::DrawHomePage(
         rt->DrawRoundedRectangle(rr, wallBorder.Get(), 1.0f);
     }
 
-    y += wallCardH + 34.0f;
+    y += wallCardH + 30.0f;
 
-    // Section 2: Widgets (grid of available widget designs)
+    // Section 2: Widgets (Music Player hero card + 2x2 Clock grid)
     const D2D1_RECT_F widgetsHdrRect = D2D1::RectF(left, y, left + 140.0f, y + 32.0f);
     DrawTextStr(rt, L"Widgets", secTitleFmt.Get(), widgetsHdrRect, textMain.Get());
     DrawTextStr(rt, L"›", chevronFmt.Get(), D2D1::RectF(left + 92.0f, y - 2.0f, left + 120.0f, y + 32.0f), hoveredKind_ == HitKind::GoActiveWidgets ? accent.Get() : textSub.Get());
     hitRegions_.push_back({ widgetsHdrRect, HitKind::GoActiveWidgets, 0, 0 });
-    y += 46.0f;
+    y += 44.0f;
 
+    // Featured Music Player row (2 styles: Clásico & Split Claro)
     const float gridGap = 16.0f;
+    const float musicCardW = (contentW - gridGap) * 0.5f;
+    const float musicCardH = 168.0f;
+    MediaSnapshot previewMedia = media;
+    if (!previewMedia.hasSession || previewMedia.title.empty()) {
+        previewMedia.title = L"Disorder";
+        previewMedia.artist = L"Joy Division";
+        previewMedia.durationSeconds = 209.0;
+        previewMedia.positionSeconds = 52.0;
+        previewMedia.hasSession = true;
+    }
+
+    for (int m = 0; m < 2; ++m) {
+        const auto mStyle = static_cast<MusicStyle>(m);
+        const float mx = left + static_cast<float>(m) * (musicCardW + gridGap);
+        const D2D1_RECT_F mCard = D2D1::RectF(mx, y, mx + musicCardW, y + musicCardH);
+        const bool mHov = (hoveredKind_ == HitKind::AddMusicWidget && hoveredValue_ == m);
+        rt->FillRoundedRectangle(D2D1::RoundedRect(mCard, 14.0f, 14.0f), mHov ? cardHov.Get() : cardBg.Get());
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(mCard, 14.0f, 14.0f), mHov ? accent.Get() : border.Get(), mHov ? 1.6f : 1.0f);
+
+        ClockConfig musicPreviewCfg{};
+        musicPreviewCfg.kind = WidgetKind::Music;
+        musicPreviewCfg.musicStyle = mStyle;
+        musicPreviewCfg.opacity = 0.94f;
+        musicPreviewCfg.accentRgb = kAccentPalette[0].rgb;
+        MusicWidget::DrawMusicCard(
+            rt,
+            dwriteFactory_,
+            D2D1::RectF(mCard.left + 14.0f, mCard.top + 12.0f, mCard.right - 14.0f, mCard.bottom - 38.0f),
+            musicPreviewCfg,
+            previewMedia,
+            media.hasSession ? previewArtBitmap_.Get() : nullptr,
+            media.hasSession ? previewBlurredBitmap_.Get() : nullptr,
+            0,
+            false,
+            false,
+            false,
+            0.0f
+        );
+
+        std::wstring mLabel = std::wstring(L"+  Música · ") + MusicStyleName(mStyle);
+        DrawTextStr(rt, mLabel, pillFmt.Get(), D2D1::RectF(mCard.left, mCard.bottom - 32.0f, mCard.right, mCard.bottom - 8.0f), mHov ? textMain.Get() : accent.Get());
+        hitRegions_.push_back({ mCard, HitKind::AddMusicWidget, 0, m });
+    }
+
+    y += musicCardH + 16.0f;
+
+    // 2x2 Clock styles grid
     const int cols = 2;
     const float cardW = (contentW - gridGap) / static_cast<float>(cols);
     const float cardH = 162.0f;
@@ -682,7 +805,6 @@ void WidgetManagerWindow::DrawHomePage(
         rt->FillRoundedRectangle(D2D1::RoundedRect(cRect, 14.0f, 14.0f), isHov ? cardHov.Get() : cardBg.Get());
         rt->DrawRoundedRectangle(D2D1::RoundedRect(cRect, 14.0f, 14.0f), isHov ? accent.Get() : border.Get(), isHov ? 1.6f : 1.0f);
 
-        // Live preview on left side of card
         ClockConfig previewCfg{};
         previewCfg.style = static_cast<ClockStyle>(i);
         previewCfg.accentRgb = kAccentPalette[i].rgb;
@@ -698,13 +820,10 @@ void WidgetManagerWindow::DrawHomePage(
             false
         );
 
-        // Metadata + "+ Agregar" pill on right side
         const float infoL = cRect.left + 162.0f;
         const float infoR = cRect.right - 18.0f;
         std::wstring wTitle = std::wstring(L"Reloj ") + ClockStyleName(previewCfg.style);
         DrawTextStr(rt, wTitle, cardTitleFmt.Get(), D2D1::RectF(infoL, cRect.top + 28.0f, infoR, cRect.top + 52.0f), textMain.Get());
-
-        auto descFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_REGULAR, 11.5f, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, false);
         DrawTextStr(rt, kStyleDescriptions[i], descFmt.Get(), D2D1::RectF(infoL, cRect.top + 54.0f, infoR, cRect.top + 96.0f), textSub.Get());
 
         const D2D1_RECT_F addPill = D2D1::RectF(infoL, cRect.bottom - 48.0f, infoL + 98.0f, cRect.bottom - 20.0f);
@@ -730,7 +849,8 @@ void WidgetManagerWindow::DrawActiveWidgetsPage(
     float w,
     float h,
     const std::vector<ClockConfig>& widgets,
-    const ClockTimeSnapshot& time
+    const ClockTimeSnapshot& time,
+    const MediaSnapshot& media
 ) {
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> textMain, textSub, cardBg, cardHov, border, accent, danger, btnBg;
     rt->CreateSolidColorBrush(D2D1::ColorF(0.95f, 0.96f, 0.98f, 1.0f), textMain.GetAddressOf());
@@ -805,23 +925,44 @@ void WidgetManagerWindow::DrawActiveWidgetsPage(
         rt->FillRoundedRectangle(D2D1::RoundedRect(cRect, 14.0f, 14.0f), isHov ? cardHov.Get() : cardBg.Get());
         rt->DrawRoundedRectangle(D2D1::RoundedRect(cRect, 14.0f, 14.0f), isHov ? itemAccent.Get() : border.Get(), isHov ? 1.6f : 1.0f);
 
-        ClockWidget::DrawClockCard(
-            rt,
-            dwriteFactory_,
-            D2D1::RectF(cRect.left + 14.0f, cRect.top + 14.0f, cRect.left + 132.0f, cRect.bottom - 14.0f),
-            item,
-            time,
-            false,
-            false,
-            false
-        );
+        if (item.kind == WidgetKind::Music) {
+            MusicWidget::DrawMusicCard(
+                rt,
+                dwriteFactory_,
+                D2D1::RectF(cRect.left + 12.0f, cRect.top + 22.0f, cRect.left + 144.0f, cRect.bottom - 22.0f),
+                item,
+                media,
+                previewArtBitmap_.Get(),
+                previewBlurredBitmap_.Get(),
+                0,
+                false,
+                false,
+                false,
+                0.0f
+            );
+        } else {
+            ClockWidget::DrawClockCard(
+                rt,
+                dwriteFactory_,
+                D2D1::RectF(cRect.left + 14.0f, cRect.top + 14.0f, cRect.left + 132.0f, cRect.bottom - 14.0f),
+                item,
+                time,
+                false,
+                false,
+                false
+            );
+        }
 
-        const float infoL = cRect.left + 148.0f;
+        const float infoL = cRect.left + 154.0f;
         const float infoR = cRect.right - 36.0f;
         DrawTextStr(rt, item.name, nameFmt.Get(), D2D1::RectF(infoL, cRect.top + 22.0f, infoR, cRect.top + 46.0f), textMain.Get());
 
         wchar_t meta1[80]{};
-        std::swprintf(meta1, 80, L"Estilo: %s", ClockStyleName(item.style));
+        if (item.kind == WidgetKind::Music) {
+            std::swprintf(meta1, 80, L"Estilo: %s", MusicStyleName(item.musicStyle));
+        } else {
+            std::swprintf(meta1, 80, L"Estilo: %s", ClockStyleName(item.style));
+        }
         DrawTextStr(rt, meta1, subFmt.Get(), D2D1::RectF(infoL, cRect.top + 50.0f, infoR, cRect.top + 70.0f), textSub.Get());
 
         wchar_t meta2[80]{};
@@ -856,7 +997,8 @@ void WidgetManagerWindow::DrawEditWidgetPage(
     float w,
     float h,
     const ClockConfig& selected,
-    const ClockTimeSnapshot& time
+    const ClockTimeSnapshot& time,
+    const MediaSnapshot& media
 ) {
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> stageBg, dotBrush, cardBg, cardHov, border, accent, textMain, textSub, dangerBg, dangerText;
     rt->CreateSolidColorBrush(D2D1::ColorF(0.045f, 0.055f, 0.075f, 1.0f), stageBg.GetAddressOf());
@@ -870,6 +1012,7 @@ void WidgetManagerWindow::DrawEditWidgetPage(
     rt->CreateSolidColorBrush(D2D1::ColorF(0.32f, 0.12f, 0.15f, 1.0f), dangerBg.GetAddressOf());
     rt->CreateSolidColorBrush(D2D1::ColorF(0.99f, 0.56f, 0.62f, 1.0f), dangerText.GetAddressOf());
 
+    const bool isMusic = (selected.kind == WidgetKind::Music);
     const float pad = 30.0f;
     const float left = x0 + pad;
     const float right = x0 + w - pad;
@@ -887,7 +1030,11 @@ void WidgetManagerWindow::DrawEditWidgetPage(
     hitRegions_.push_back({ backRect, HitKind::BackToActive, 0, 0 });
 
     wchar_t heading[128]{};
-    std::swprintf(heading, 128, L"Editando %s  ·  %s", selected.name.c_str(), ClockStyleName(selected.style));
+    if (isMusic) {
+        std::swprintf(heading, 128, L"Editando %s  ·  %s", selected.name.c_str(), MusicStyleName(selected.musicStyle));
+    } else {
+        std::swprintf(heading, 128, L"Editando %s  ·  %s", selected.name.c_str(), ClockStyleName(selected.style));
+    }
     DrawTextStr(rt, heading, titleFmt.Get(), D2D1::RectF(left, 44.0f, right, 74.0f), textMain.Get());
 
     // Live preview stage
@@ -911,56 +1058,88 @@ void WidgetManagerWindow::DrawEditWidgetPage(
     const float prevH = rawH * prevScale;
     const float stageCX = (stageRect.left + stageRect.right) * 0.5f;
     const float stageCY = (stageRect.top + stageRect.bottom) * 0.5f;
+    const D2D1_RECT_F prevBounds = D2D1::RectF(stageCX - prevW * 0.5f, stageCY - prevH * 0.5f, stageCX + prevW * 0.5f, stageCY + prevH * 0.5f);
 
-    ClockWidget::DrawClockCard(
-        rt,
-        dwriteFactory_,
-        D2D1::RectF(stageCX - prevW * 0.5f, stageCY - prevH * 0.5f, stageCX + prevW * 0.5f, stageCY + prevH * 0.5f),
-        selected,
-        time,
-        false,
-        false,
-        false
-    );
+    if (isMusic) {
+        MusicWidget::DrawMusicCard(rt, dwriteFactory_, prevBounds, selected, media, previewArtBitmap_.Get(), previewBlurredBitmap_.Get(), 0, false, false, false, 0.0f);
+    } else {
+        ClockWidget::DrawClockCard(rt, dwriteFactory_, prevBounds, selected, time, false, false, false);
+    }
 
-    // Style selector
-    float y = 290.0f;
+    float y = stageRect.bottom + 18.0f;
+
     DrawTextStr(rt, L"ESTILO DE DISEÑO", secFmt.Get(), D2D1::RectF(left, y, right, y + 18.0f), textSub.Get());
     y += 22.0f;
 
-    const float gap = 14.0f;
-    const float styleCardW = (contentW - gap * 3.0f) / 4.0f;
-    const float styleCardH = 104.0f;
-    for (int i = 0; i < 4; ++i) {
-        const auto style = static_cast<ClockStyle>(i);
-        const D2D1_RECT_F sRect = D2D1::RectF(left + i * (styleCardW + gap), y, left + i * (styleCardW + gap) + styleCardW, y + styleCardH);
-        const bool isActive = (selected.style == style);
-        const bool isHov = (hoveredKind_ == HitKind::StyleOption && hoveredValue_ == i);
+    if (isMusic) {
+        const float gap = 14.0f;
+        const float styleCardW = (contentW - gap) * 0.5f;
+        const float styleCardH = 104.0f;
+        for (int i = 0; i < 2; ++i) {
+            const auto mStyle = static_cast<MusicStyle>(i);
+            const D2D1_RECT_F sRect = D2D1::RectF(left + i * (styleCardW + gap), y, left + i * (styleCardW + gap) + styleCardW, y + styleCardH);
+            const bool isActive = (selected.musicStyle == mStyle);
+            const bool isHov = (hoveredKind_ == HitKind::MusicStyleOption && hoveredValue_ == i);
 
-        rt->FillRoundedRectangle(D2D1::RoundedRect(sRect, 10.0f, 10.0f), isHov ? cardHov.Get() : cardBg.Get());
-        rt->DrawRoundedRectangle(D2D1::RoundedRect(sRect, 10.0f, 10.0f), isActive ? accent.Get() : border.Get(), isActive ? 1.8f : 1.0f);
+            rt->FillRoundedRectangle(D2D1::RoundedRect(sRect, 10.0f, 10.0f), isHov ? cardHov.Get() : cardBg.Get());
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(sRect, 10.0f, 10.0f), isActive ? accent.Get() : border.Get(), isActive ? 1.8f : 1.0f);
 
-        ClockConfig thumbCfg = selected;
-        thumbCfg.style = style;
-        thumbCfg.opacity = 0.85f;
-        thumbCfg.showDate = false;
-        ClockWidget::DrawClockCard(
-            rt,
-            dwriteFactory_,
-            D2D1::RectF(sRect.left + 22.0f, sRect.top + 8.0f, sRect.right - 22.0f, sRect.bottom - 24.0f),
-            thumbCfg,
-            time,
-            false,
-            false,
-            false
-        );
+            ClockConfig thumbCfg = selected;
+            thumbCfg.musicStyle = mStyle;
+            MusicWidget::DrawMusicCard(
+                rt,
+                dwriteFactory_,
+                D2D1::RectF(sRect.left + 44.0f, sRect.top + 6.0f, sRect.right - 44.0f, sRect.bottom - 24.0f),
+                thumbCfg,
+                media,
+                previewArtBitmap_.Get(),
+                previewBlurredBitmap_.Get(),
+                0,
+                false,
+                false,
+                false,
+                0.0f
+            );
 
-        DrawTextStr(rt, ClockStyleName(style), lblFmt.Get(), D2D1::RectF(sRect.left, sRect.bottom - 24.0f, sRect.right, sRect.bottom - 4.0f), isActive ? textMain.Get() : textSub.Get());
-        hitRegions_.push_back({ sRect, HitKind::StyleOption, selected.id, i });
+            DrawTextStr(rt, MusicStyleName(mStyle), lblFmt.Get(), D2D1::RectF(sRect.left, sRect.bottom - 24.0f, sRect.right, sRect.bottom - 4.0f), isActive ? textMain.Get() : textSub.Get());
+            hitRegions_.push_back({ sRect, HitKind::MusicStyleOption, selected.id, i });
+        }
+        y += styleCardH + 20.0f;
+    } else {
+        const float gap = 14.0f;
+        const float styleCardW = (contentW - gap * 3.0f) / 4.0f;
+        const float styleCardH = 104.0f;
+        for (int i = 0; i < 4; ++i) {
+            const auto style = static_cast<ClockStyle>(i);
+            const D2D1_RECT_F sRect = D2D1::RectF(left + i * (styleCardW + gap), y, left + i * (styleCardW + gap) + styleCardW, y + styleCardH);
+            const bool isActive = (selected.style == style);
+            const bool isHov = (hoveredKind_ == HitKind::StyleOption && hoveredValue_ == i);
+
+            rt->FillRoundedRectangle(D2D1::RoundedRect(sRect, 10.0f, 10.0f), isHov ? cardHov.Get() : cardBg.Get());
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(sRect, 10.0f, 10.0f), isActive ? accent.Get() : border.Get(), isActive ? 1.8f : 1.0f);
+
+            ClockConfig thumbCfg = selected;
+            thumbCfg.style = style;
+            thumbCfg.opacity = 0.85f;
+            thumbCfg.showDate = false;
+            ClockWidget::DrawClockCard(
+                rt,
+                dwriteFactory_,
+                D2D1::RectF(sRect.left + 22.0f, sRect.top + 8.0f, sRect.right - 22.0f, sRect.bottom - 24.0f),
+                thumbCfg,
+                time,
+                false,
+                false,
+                false
+            );
+
+            DrawTextStr(rt, ClockStyleName(style), lblFmt.Get(), D2D1::RectF(sRect.left, sRect.bottom - 24.0f, sRect.right, sRect.bottom - 4.0f), isActive ? textMain.Get() : textSub.Get());
+            hitRegions_.push_back({ sRect, HitKind::StyleOption, selected.id, i });
+        }
+        y += styleCardH + 20.0f;
     }
 
     // Accent + Opacity
-    y += styleCardH + 22.0f;
     const float halfW = (contentW - 28.0f) * 0.5f;
 
     DrawTextStr(rt, L"COLOR DE ACENTO", secFmt.Get(), D2D1::RectF(left, y, left + halfW, y + 18.0f), textSub.Get());
@@ -998,38 +1177,49 @@ void WidgetManagerWindow::DrawEditWidgetPage(
 
     // Size + Toggles
     y += 72.0f;
+    const auto& szPresets = isMusic ? kMusicSizePresets : kClockSizePresets;
     DrawTextStr(rt, L"TAMAÑO EN CUADRÍCULA", secFmt.Get(), D2D1::RectF(left, y, left + halfW, y + 18.0f), textSub.Get());
     const float pillGap = 10.0f;
     const float szW = (halfW - pillGap * 2.0f) / 3.0f;
     for (int i = 0; i < 3; ++i) {
         const D2D1_RECT_F r = D2D1::RectF(left + i * (szW + pillGap), y + 24.0f, left + i * (szW + pillGap) + szW, y + 56.0f);
-        const bool isActive = (selected.gridCols == kSizePresets[i].cols && selected.gridRows == kSizePresets[i].rows);
+        const bool isActive = (selected.gridCols == szPresets[i].cols && selected.gridRows == szPresets[i].rows);
         const bool isHov = (hoveredKind_ == HitKind::SizeOption && hoveredValue_ == i);
         rt->FillRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), isHov ? cardHov.Get() : cardBg.Get());
         rt->DrawRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), isActive ? accent.Get() : border.Get(), isActive ? 1.5f : 1.0f);
-        DrawTextStr(rt, kSizePresets[i].label, lblFmt.Get(), r, isActive ? textMain.Get() : textSub.Get());
+        DrawTextStr(rt, szPresets[i].label, lblFmt.Get(), r, isActive ? textMain.Get() : textSub.Get());
         hitRegions_.push_back({ r, HitKind::SizeOption, selected.id, i });
     }
 
-    DrawTextStr(rt, L"OPCIONES", secFmt.Get(), D2D1::RectF(opLeft, y, right, y + 18.0f), textSub.Get());
-    struct ToggleItem {
-        HitKind kind;
-        const wchar_t* label;
-        bool on;
-    };
-    const ToggleItem toggles[3] = {
-        { HitKind::Toggle24Hour,  L"24 h",     selected.use24Hour },
-        { HitKind::ToggleSeconds, L"Segundos", selected.showSeconds },
-        { HitKind::ToggleDate,    L"Fecha",    selected.showDate }
-    };
-    const float tgW = (halfW - pillGap * 2.0f) / 3.0f;
-    for (int i = 0; i < 3; ++i) {
-        const D2D1_RECT_F r = D2D1::RectF(opLeft + i * (tgW + pillGap), y + 24.0f, opLeft + i * (tgW + pillGap) + tgW, y + 56.0f);
-        const bool isHov = (hoveredKind_ == toggles[i].kind);
-        rt->FillRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), isHov ? cardHov.Get() : cardBg.Get());
-        rt->DrawRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), toggles[i].on ? accent.Get() : border.Get(), toggles[i].on ? 1.5f : 1.0f);
-        DrawTextStr(rt, toggles[i].label, lblFmt.Get(), r, toggles[i].on ? textMain.Get() : textSub.Get());
-        hitRegions_.push_back({ r, toggles[i].kind, selected.id, 0 });
+    if (!isMusic) {
+        DrawTextStr(rt, L"OPCIONES", secFmt.Get(), D2D1::RectF(opLeft, y, right, y + 18.0f), textSub.Get());
+        struct ToggleItem {
+            HitKind kind;
+            const wchar_t* label;
+            bool on;
+        };
+        const ToggleItem toggles[3] = {
+            { HitKind::Toggle24Hour,  L"24 h",     selected.use24Hour },
+            { HitKind::ToggleSeconds, L"Segundos", selected.showSeconds },
+            { HitKind::ToggleDate,    L"Fecha",    selected.showDate }
+        };
+        const float tgW = (halfW - pillGap * 2.0f) / 3.0f;
+        for (int i = 0; i < 3; ++i) {
+            const D2D1_RECT_F r = D2D1::RectF(opLeft + i * (tgW + pillGap), y + 24.0f, opLeft + i * (tgW + pillGap) + tgW, y + 56.0f);
+            const bool isHov = (hoveredKind_ == toggles[i].kind);
+            rt->FillRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), isHov ? cardHov.Get() : cardBg.Get());
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), toggles[i].on ? accent.Get() : border.Get(), toggles[i].on ? 1.5f : 1.0f);
+            DrawTextStr(rt, toggles[i].label, lblFmt.Get(), r, toggles[i].on ? textMain.Get() : textSub.Get());
+            hitRegions_.push_back({ r, toggles[i].kind, selected.id, 0 });
+        }
+    } else {
+        DrawTextStr(rt, L"FONDO Y APARIENCIA", secFmt.Get(), D2D1::RectF(opLeft, y, right, y + 18.0f), textSub.Get());
+        const D2D1_RECT_F blurToggle = D2D1::RectF(opLeft, y + 24.0f, right, y + 56.0f);
+        const bool isHov = (hoveredKind_ == HitKind::ToggleBlurBg);
+        rt->FillRoundedRectangle(D2D1::RoundedRect(blurToggle, 8.0f, 8.0f), isHov ? cardHov.Get() : cardBg.Get());
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(blurToggle, 8.0f, 8.0f), selected.blurArtBackground ? accent.Get() : border.Get(), selected.blurArtBackground ? 1.5f : 1.0f);
+        DrawTextStr(rt, selected.blurArtBackground ? L"Portada difuminada: Activa" : L"Portada difuminada: Inactiva", lblFmt.Get(), blurToggle, selected.blurArtBackground ? textMain.Get() : textSub.Get());
+        hitRegions_.push_back({ blurToggle, HitKind::ToggleBlurBg, selected.id, 0 });
     }
 
     // Bottom actions

@@ -6,12 +6,30 @@
 
 namespace voidshell {
 
+enum class WidgetKind : int {
+    Clock = 0,
+    Music = 1
+};
+
 enum class ClockStyle : int {
     Minimal = 0,
     Analog = 1,
     Split = 2,
     Neon = 3
 };
+
+enum class MusicStyle : int {
+    ClassicDark = 0,
+    SplitLight = 1
+};
+
+inline constexpr const wchar_t* WidgetKindId(WidgetKind kind) noexcept {
+    return kind == WidgetKind::Music ? L"music" : L"clock";
+}
+
+inline WidgetKind ParseWidgetKind(const std::wstring& value) noexcept {
+    return value == L"music" ? WidgetKind::Music : WidgetKind::Clock;
+}
 
 struct AccentColor {
     const wchar_t* name;
@@ -56,10 +74,24 @@ inline ClockStyle ParseClockStyle(const std::wstring& value) noexcept {
     return ClockStyle::Minimal;
 }
 
+inline constexpr const wchar_t* MusicStyleName(MusicStyle style) noexcept {
+    return style == MusicStyle::SplitLight ? L"Split Claro" : L"Clásico";
+}
+
+inline constexpr const wchar_t* MusicStyleId(MusicStyle style) noexcept {
+    return style == MusicStyle::SplitLight ? L"split_light" : L"classic_dark";
+}
+
+inline MusicStyle ParseMusicStyle(const std::wstring& value) noexcept {
+    return value == L"split_light" ? MusicStyle::SplitLight : MusicStyle::ClassicDark;
+}
+
 struct ClockConfig {
     std::uint32_t id = 1;
+    WidgetKind kind = WidgetKind::Clock;
     std::wstring name = L"Reloj";
     ClockStyle style = ClockStyle::Minimal;
+    MusicStyle musicStyle = MusicStyle::ClassicDark;
     std::uint32_t accentRgb = 0x60A5FA;
     float opacity = 0.72f; // Background card opacity [0.25 .. 0.96]
     int gridCol = 0;
@@ -69,6 +101,7 @@ struct ClockConfig {
     bool use24Hour = true;
     bool showSeconds = true;
     bool showDate = true;
+    bool blurArtBackground = false;
     bool hasSavedPosition = false;
 };
 

@@ -291,6 +291,9 @@ LRESULT LayeredWidget::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
                     onMove_(position_, false);
                 }
             }
+        } else {
+            POINT clientPt{ GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
+            OnPointerMove(clientPt);
         }
         return 0;
     }

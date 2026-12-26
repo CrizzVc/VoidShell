@@ -16,9 +16,10 @@ namespace {
 enum TrayMenuCmd : UINT {
     kTrayOpenManager = 1,
     kTrayAddClock = 2,
-    kTrayResolveCollisions = 3,
-    kTrayRemoveAll = 4,
-    kTrayExit = 5
+    kTrayAddMusic = 3,
+    kTrayResolveCollisions = 4,
+    kTrayRemoveAll = 5,
+    kTrayExit = 6
 };
 
 std::wstring GetWindowClassText(HWND hwnd) {
@@ -36,6 +37,10 @@ VoidShellApp::VoidShellApp(HINSTANCE hInstance) : hInstance_(hInstance) {}
 
 VoidShellApp::~VoidShellApp() {
     watcher_.Stop();
+    mediaMonitor_.Stop();
+    for (auto& w : widgets_) {
+        w.StopAndDestroy();
+    }
     widgets_.clear();
     if (manager_) {
         manager_->Destroy();
@@ -59,7 +64,6 @@ bool VoidShellApp::CreateHostWindow() {
         return false;
     }
 
-    // Hidden top-level host window (not HWND_MESSAGE) so it receives TaskbarCreated, WM_DISPLAYCHANGE and tray messages.
     hostHwnd_ = ::CreateWindowExW(
         WS_EX_TOOLWINDOW,
         wc.lpszClassName,
@@ -91,7 +95,10 @@ bool VoidShellApp::Initialize() {
         return false;
     }
 
-    // Always create the tray icon first so VoidShell can stay open even if 0 widgets exist.
+    // Start GSMTC media watcher in a background MTA thread.
+    mediaMonitor_.Start();
+
+    // Always create the tray icon first so VoidShell stays open even with 0 active widgets.
     trayIcon_.Create(hostHwnd_, WM_TRAY_ICON, L"VoidShell — Iniciando...");
 
     if (desktopHost_.Locate()) {
@@ -107,7 +114,9 @@ bool VoidShellApp::Initialize() {
 
     WidgetManagerWindow::Callbacks cbs{};
     cbs.getWidgets = [this]() { return GetWidgetConfigs(); };
-    cbs.onAddWidget = [this](ClockStyle style) { return AddNewWidget(style); };
+    cbs.onAddWidget = [this](WidgetKind kind, ClockStyle style, MusicStyle musicStyle) {
+        return AddNewWidget(kind, style, musicStyle);
+    };
     cbs.onUpdateWidget = [this](const ClockConfig& cfg, bool sizeChanged) { UpdateWidgetConfig(cfg, sizeChanged); };
     cbs.onRemoveWidget = [this](std::uint32_t id) { RemoveWidget(id); };
     cbs.onRemoveAllWidgets = [this]() { RemoveAllWidgets(); };
@@ -140,6 +149,8 @@ bool VoidShellApp::Initialize() {
         d.configPath = ConfigStore::GetConfigFilePath();
         return d;
     };
+    cbs.mediaMonitor = &mediaMonitor_;
+
     manager_ = std::make_unique<WidgetManagerWindow>(d2dFactory_.Get(), dwriteFactory_.Get(), std::move(cbs));
     manager_->Create(hInstance_);
 
@@ -157,9 +168,9 @@ int VoidShellApp::Run() {
     }
 
     watcher_.Stop();
+    mediaMonitor_.Stop();
     for (auto& w : widgets_) {
-        w->StopClockTimer();
-        w->Destroy();
+        w.StopAndDestroy();
     }
     widgets_.clear();
     trayIcon_.Destroy();
@@ -184,9 +195,10 @@ void VoidShellApp::LoadInitialWidgets() {
         return;
     }
 
-    // First launch: place a single default 2x2 minimalist clock at the top-right corner.
+    // First launch: place a default 2x2 minimalist clock at the top-right corner.
     ClockConfig first{};
     first.id = nextWidgetId_++;
+    first.kind = WidgetKind::Clock;
     first.name = L"Reloj 1";
     first.style = ClockStyle::Minimal;
     first.accentRgb = kAccentPalette[0].rgb;
@@ -220,10 +232,10 @@ void VoidShellApp::UpdateTrayTooltip() {
     trayIcon_.UpdateTooltip(tip);
 }
 
-ClockWidget* VoidShellApp::FindWidget(std::uint32_t id) const noexcept {
-    for (const auto& w : widgets_) {
-        if (w->config().id == id) {
-            return w.get();
+VoidShellApp::ActiveWidgetEntry* VoidShellApp::FindWidget(std::uint32_t id) noexcept {
+    for (auto& w : widgets_) {
+        if (w.config().id == id) {
+            return &w;
         }
     }
     return nullptr;
@@ -233,7 +245,7 @@ std::vector<ClockConfig> VoidShellApp::GetWidgetConfigs() const {
     std::vector<ClockConfig> out;
     out.reserve(widgets_.size());
     for (const auto& w : widgets_) {
-        out.push_back(w->config());
+        out.push_back(w.config());
     }
     return out;
 }
@@ -242,7 +254,7 @@ std::vector<RECT> VoidShellApp::CollectProtectedRects(std::uint32_t excludeId) c
     std::vector<RECT> rects;
     rects.reserve(widgets_.size());
     for (const auto& w : widgets_) {
-        const auto& cfg = w->config();
+        const auto& cfg = w.config();
         if (excludeId != 0 && cfg.id == excludeId) {
             continue;
         }
@@ -273,83 +285,104 @@ bool VoidShellApp::SpawnWidget(const ClockConfig& config, bool resolveCollisions
         grid_.RefreshMetrics();
     }
 
-    auto widget = std::make_unique<ClockWidget>(d2dFactory_.Get(), dwriteFactory_.Get(), config);
     const RECT lvRect = grid_.CellSpanToRect({ config.gridCol, config.gridRow }, config.gridCols, config.gridRows);
     const RECT parentRect = desktopHost_.ListViewToDefView(lvRect);
+    const int initW = parentRect.right - parentRect.left;
+    const int initH = parentRect.bottom - parentRect.top;
 
     wchar_t wndTitle[96]{};
     std::swprintf(wndTitle, 96, L"VoidShell %s", config.name.c_str());
 
-    if (!widget->Create(
-            hInstance_,
-            L"VoidShell_ClockWidget",
-            wndTitle,
-            parentRect.right - parentRect.left,
-            parentRect.bottom - parentRect.top)) {
-        return false;
-    }
-
-    if (!desktopHost_.AnchorWidget(widget->hwnd())) {
-        widget->Destroy();
-        return false;
-    }
-
     const std::uint32_t widgetId = config.id;
-    widget->SetMoveCallback([this, widgetId](POINT newTopLeftInParent, bool finishedDrag) {
+    auto onMove = [this, widgetId](POINT newTopLeftInParent, bool finishedDrag) {
         if (!finishedDrag) {
             return;
         }
-        ClockWidget* w = FindWidget(widgetId);
-        if (w == nullptr) {
+        ActiveWidgetEntry* e = FindWidget(widgetId);
+        if (e == nullptr) {
             return;
         }
         const RECT tmpParent{ newTopLeftInParent.x, newTopLeftInParent.y, newTopLeftInParent.x + 1, newTopLeftInParent.y + 1 };
         const RECT tmpLv = desktopHost_.DefViewToListView(tmpParent);
         const auto snapped = grid_.PointToCell({ tmpLv.left, tmpLv.top });
-        ApplyWidgetPlacement(w, snapped, true);
+        ApplyWidgetPlacement(e, snapped, true);
         SaveConfig();
-    });
+    };
 
-    widget->SetConfigChangedCallback([this](const ClockConfig& /*cfg*/) {
-        SaveConfig();
-        if (manager_ && manager_->IsVisible()) {
-            manager_->Refresh();
+    ActiveWidgetEntry entry{};
+
+    if (config.kind == WidgetKind::Music) {
+        auto music = std::make_unique<MusicWidget>(d2dFactory_.Get(), dwriteFactory_.Get(), config, &mediaMonitor_);
+        if (!music->Create(hInstance_, L"VoidShell_MusicWidget", wndTitle, initW, initH)) {
+            return false;
         }
-    });
+        if (!desktopHost_.AnchorWidget(music->hwnd())) {
+            music->Destroy();
+            return false;
+        }
+        music->SetMoveCallback(onMove);
+        music->SetConfigChangedCallback([this](const ClockConfig& /*cfg*/) {
+            SaveConfig();
+            if (manager_ && manager_->IsVisible()) {
+                manager_->Refresh();
+            }
+        });
+        music->SetEditCallback([this, widgetId]() { OpenManager(widgetId); });
+        music->SetRemoveCallback([this, widgetId]() {
+            ::PostMessageW(hostHwnd_, WM_REMOVE_WIDGET_ASYNC, static_cast<WPARAM>(widgetId), 0);
+        });
+        music->SetForceResolveCallback([this]() {
+            grid_.RefreshMetrics();
+            RunUnifiedCollisionPass();
+        });
+        music->SetPresetCallback([this, widgetId](ClockSnapPreset preset) {
+            SnapWidget(widgetId, preset);
+        });
+        music->SetExitCallback([]() { ::PostQuitMessage(0); });
+        entry.music = std::move(music);
+    } else {
+        auto clock = std::make_unique<ClockWidget>(d2dFactory_.Get(), dwriteFactory_.Get(), config);
+        if (!clock->Create(hInstance_, L"VoidShell_ClockWidget", wndTitle, initW, initH)) {
+            return false;
+        }
+        if (!desktopHost_.AnchorWidget(clock->hwnd())) {
+            clock->Destroy();
+            return false;
+        }
+        clock->SetMoveCallback(onMove);
+        clock->SetConfigChangedCallback([this](const ClockConfig& /*cfg*/) {
+            SaveConfig();
+            if (manager_ && manager_->IsVisible()) {
+                manager_->Refresh();
+            }
+        });
+        clock->SetEditCallback([this, widgetId]() { OpenManager(widgetId); });
+        clock->SetRemoveCallback([this, widgetId]() {
+            ::PostMessageW(hostHwnd_, WM_REMOVE_WIDGET_ASYNC, static_cast<WPARAM>(widgetId), 0);
+        });
+        clock->SetForceResolveCallback([this]() {
+            grid_.RefreshMetrics();
+            RunUnifiedCollisionPass();
+        });
+        clock->SetPresetCallback([this, widgetId](ClockSnapPreset preset) {
+            SnapWidget(widgetId, preset);
+        });
+        clock->SetExitCallback([]() { ::PostQuitMessage(0); });
+        entry.clock = std::move(clock);
+    }
 
-    widget->SetEditCallback([this, widgetId]() {
-        OpenManager(widgetId);
-    });
-
-    widget->SetRemoveCallback([this, widgetId]() {
-        // Defer removal so DestroyWindow never runs inside the widget's own WM_RBUTTONUP handler.
-        ::PostMessageW(hostHwnd_, WM_REMOVE_WIDGET_ASYNC, static_cast<WPARAM>(widgetId), 0);
-    });
-
-    widget->SetForceResolveCallback([this]() {
-        grid_.RefreshMetrics();
-        RunUnifiedCollisionPass();
-    });
-
-    widget->SetPresetCallback([this, widgetId](ClockSnapPreset preset) {
-        SnapWidget(widgetId, preset);
-    });
-
-    widget->SetExitCallback([]() {
-        ::PostQuitMessage(0);
-    });
-
-    ClockWidget* raw = widget.get();
-    widgets_.push_back(std::move(widget));
+    widgets_.push_back(std::move(entry));
+    ActiveWidgetEntry* raw = &widgets_.back();
 
     ApplyWidgetPlacement(raw, { config.gridCol, config.gridRow }, resolveCollisions);
-    raw->ShowInactive();
-    raw->StartClockTimer();
+    raw->base()->ShowInactive();
+    if (raw->clock) raw->clock->StartClockTimer();
+    if (raw->music) raw->music->StartMusicTimer();
 
     return true;
 }
 
-std::uint32_t VoidShellApp::AddNewWidget(ClockStyle initialStyle) {
+std::uint32_t VoidShellApp::AddNewWidget(WidgetKind kind, ClockStyle initialStyle, MusicStyle initialMusicStyle) {
     if (!desktopHost_.IsAlive()) {
         if (!desktopHost_.Locate()) {
             ::MessageBoxW(
@@ -372,14 +405,24 @@ std::uint32_t VoidShellApp::AddNewWidget(ClockStyle initialStyle) {
 
     ClockConfig cfg{};
     cfg.id = nextWidgetId_++;
+    cfg.kind = kind;
     wchar_t nameBuf[64]{};
-    std::swprintf(nameBuf, 64, L"Reloj %u", cfg.id);
+    if (kind == WidgetKind::Music) {
+        std::swprintf(nameBuf, 64, L"Música %u", cfg.id);
+        cfg.musicStyle = initialMusicStyle;
+        cfg.opacity = 0.92f;
+        cfg.accentRgb = kAccentPalette[0].rgb;
+        cfg.gridCols = 4;
+        cfg.gridRows = 2;
+    } else {
+        std::swprintf(nameBuf, 64, L"Reloj %u", cfg.id);
+        cfg.style = initialStyle;
+        cfg.accentRgb = kAccentPalette[static_cast<int>(initialStyle) % kAccentPaletteCount].rgb;
+        cfg.opacity = 0.72f;
+        cfg.gridCols = 2;
+        cfg.gridRows = 2;
+    }
     cfg.name = nameBuf;
-    cfg.style = initialStyle;
-    cfg.accentRgb = kAccentPalette[static_cast<int>(initialStyle) % kAccentPaletteCount].rgb;
-    cfg.opacity = 0.72f;
-    cfg.gridCols = 2;
-    cfg.gridRows = 2;
     cfg.hasSavedPosition = true;
 
     const auto existingRects = CollectProtectedRects();
@@ -400,28 +443,27 @@ std::uint32_t VoidShellApp::AddNewWidget(ClockStyle initialStyle) {
 }
 
 void VoidShellApp::UpdateWidgetConfig(const ClockConfig& updated, bool sizeChanged) {
-    ClockWidget* w = FindWidget(updated.id);
-    if (w == nullptr) {
+    ActiveWidgetEntry* e = FindWidget(updated.id);
+    if (e == nullptr) {
         return;
     }
 
-    w->SetConfig(updated, !sizeChanged);
+    e->SetConfig(updated, !sizeChanged);
     if (sizeChanged) {
-        ApplyWidgetPlacement(w, { updated.gridCol, updated.gridRow }, true);
+        ApplyWidgetPlacement(e, { updated.gridCol, updated.gridRow }, true);
     }
     SaveConfig();
 }
 
 void VoidShellApp::RemoveWidget(std::uint32_t id) {
     auto it = std::find_if(widgets_.begin(), widgets_.end(), [id](const auto& w) {
-        return w->config().id == id;
+        return w.config().id == id;
     });
     if (it == widgets_.end()) {
         return;
     }
 
-    (*it)->StopClockTimer();
-    (*it)->Destroy();
+    it->StopAndDestroy();
     widgets_.erase(it);
 
     SaveConfig();
@@ -433,8 +475,7 @@ void VoidShellApp::RemoveWidget(std::uint32_t id) {
 
 void VoidShellApp::RemoveAllWidgets() {
     for (auto& w : widgets_) {
-        w->StopClockTimer();
-        w->Destroy();
+        w.StopAndDestroy();
     }
     widgets_.clear();
 
@@ -446,31 +487,31 @@ void VoidShellApp::RemoveAllWidgets() {
 }
 
 void VoidShellApp::SnapWidget(std::uint32_t id, ClockSnapPreset preset) {
-    ClockWidget* w = FindWidget(id);
-    if (w == nullptr) {
+    ActiveWidgetEntry* e = FindWidget(id);
+    if (e == nullptr) {
         return;
     }
     grid_.RefreshMetrics();
-    const auto cell = ComputePresetCell(preset, w->config().gridCols, w->config().gridRows);
-    ApplyWidgetPlacement(w, cell, true);
+    const auto cell = ComputePresetCell(preset, e->config().gridCols, e->config().gridRows);
+    ApplyWidgetPlacement(e, cell, true);
     SaveConfig();
     if (manager_ && manager_->IsVisible()) {
         manager_->Refresh();
     }
 }
 
-void VoidShellApp::ApplyWidgetPlacement(ClockWidget* widget, CellCoord cell, bool resolveCollisions) {
-    if (widget == nullptr || !desktopHost_.IsAlive()) {
+void VoidShellApp::ApplyWidgetPlacement(ActiveWidgetEntry* entry, CellCoord cell, bool resolveCollisions) {
+    if (entry == nullptr || entry->base() == nullptr || !desktopHost_.IsAlive()) {
         return;
     }
 
-    const auto clamped = grid_.ClampCellSpan(cell, widget->config().gridCols, widget->config().gridRows);
-    widget->SetGridCell(clamped.col, clamped.row);
+    const auto clamped = grid_.ClampCellSpan(cell, entry->config().gridCols, entry->config().gridRows);
+    entry->SetGridCell(clamped.col, clamped.row);
 
-    const RECT lvRect = grid_.CellSpanToRect(clamped, widget->config().gridCols, widget->config().gridRows);
+    const RECT lvRect = grid_.CellSpanToRect(clamped, entry->config().gridCols, entry->config().gridRows);
     const RECT parentRect = desktopHost_.ListViewToDefView(lvRect);
 
-    widget->SetBounds(
+    entry->base()->SetBounds(
         parentRect.left,
         parentRect.top,
         parentRect.right - parentRect.left,
@@ -482,7 +523,7 @@ void VoidShellApp::ApplyWidgetPlacement(ClockWidget* widget, CellCoord cell, boo
     } else {
         UpdateAllWidgetStatuses();
     }
-    widget->Render();
+    entry->base()->Render();
 }
 
 void VoidShellApp::RunUnifiedCollisionPass() {
@@ -501,12 +542,12 @@ void VoidShellApp::RunUnifiedCollisionPass() {
         ClockStatusInfo info{};
         info.cellWidth = grid_.metrics().cellWidth;
         info.cellHeight = grid_.metrics().cellHeight;
-        info.gridCol = w->config().gridCol;
-        info.gridRow = w->config().gridRow;
+        info.gridCol = w.config().gridCol;
+        info.gridRow = w.config().gridRow;
         info.totalIcons = iconCount;
         info.autoArrangeEnabled = autoArrange;
         info.hostClass = hostClass;
-        w->SetStatusInfo(std::move(info));
+        w.SetStatusInfo(std::move(info));
     }
     inCollisionPass_ = false;
 }
@@ -523,12 +564,12 @@ void VoidShellApp::UpdateAllWidgetStatuses() {
         ClockStatusInfo info{};
         info.cellWidth = grid_.metrics().cellWidth;
         info.cellHeight = grid_.metrics().cellHeight;
-        info.gridCol = w->config().gridCol;
-        info.gridRow = w->config().gridRow;
+        info.gridCol = w.config().gridCol;
+        info.gridRow = w.config().gridRow;
         info.totalIcons = iconCount;
         info.autoArrangeEnabled = autoArrange;
         info.hostClass = hostClass;
-        w->SetStatusInfo(std::move(info));
+        w.SetStatusInfo(std::move(info));
     }
 }
 
@@ -544,8 +585,8 @@ void VoidShellApp::ReattachAfterExplorerRestart() {
     grid_.RefreshMetrics();
 
     for (auto& w : widgets_) {
-        desktopHost_.AnchorWidget(w->hwnd());
-        ApplyWidgetPlacement(w.get(), { w->config().gridCol, w->config().gridRow }, false);
+        desktopHost_.AnchorWidget(w.hwnd());
+        ApplyWidgetPlacement(&w, { w.config().gridCol, w.config().gridRow }, false);
     }
 
     if (!widgets_.empty()) {
@@ -575,6 +616,7 @@ void VoidShellApp::ShowTrayContextMenu() {
     ::AppendMenuW(menu, MF_STRING, kTrayOpenManager, L"Abrir gestor de widgets");
     ::SetMenuDefaultItem(menu, kTrayOpenManager, FALSE);
     ::AppendMenuW(menu, MF_STRING, kTrayAddClock, L"Agregar reloj");
+    ::AppendMenuW(menu, MF_STRING, kTrayAddMusic, L"Agregar reproductor de música");
     ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     ::AppendMenuW(menu, MF_STRING | (widgets_.empty() ? MF_GRAYED : 0), kTrayResolveCollisions, L"Reubicar iconos colisionando");
     ::AppendMenuW(menu, MF_STRING | (widgets_.empty() ? MF_GRAYED : 0), kTrayRemoveAll, L"Quitar todos los widgets");
@@ -601,7 +643,10 @@ void VoidShellApp::ShowTrayContextMenu() {
         OpenManager();
         break;
     case kTrayAddClock:
-        AddNewWidget(ClockStyle::Minimal);
+        AddNewWidget(WidgetKind::Clock, ClockStyle::Minimal, MusicStyle::ClassicDark);
+        break;
+    case kTrayAddMusic:
+        AddNewWidget(WidgetKind::Music, ClockStyle::Minimal, MusicStyle::ClassicDark);
         break;
     case kTrayResolveCollisions:
         grid_.RefreshMetrics();
@@ -659,7 +704,7 @@ LRESULT VoidShellApp::HandleHostMessage(UINT msg, WPARAM wParam, LPARAM lParam) 
     case WM_DESKTOP_ICON_EVENT: {
         bool anyDragging = false;
         for (const auto& w : widgets_) {
-            if (w->isDragging()) {
+            if (w.isDragging()) {
                 anyDragging = true;
                 break;
             }
@@ -675,7 +720,7 @@ LRESULT VoidShellApp::HandleHostMessage(UINT msg, WPARAM wParam, LPARAM lParam) 
             ::KillTimer(hostHwnd_, kCollisionTimerId);
             bool anyDragging = false;
             for (const auto& w : widgets_) {
-                if (w->isDragging()) {
+                if (w.isDragging()) {
                     anyDragging = true;
                     break;
                 }
@@ -695,7 +740,7 @@ LRESULT VoidShellApp::HandleHostMessage(UINT msg, WPARAM wParam, LPARAM lParam) 
         if (desktopHost_.IsAlive()) {
             grid_.RefreshMetrics();
             for (auto& w : widgets_) {
-                ApplyWidgetPlacement(w.get(), { w->config().gridCol, w->config().gridRow }, false);
+                ApplyWidgetPlacement(&w, { w.config().gridCol, w.config().gridRow }, false);
             }
             if (!widgets_.empty()) {
                 RunUnifiedCollisionPass();
