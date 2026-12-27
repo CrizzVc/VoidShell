@@ -89,6 +89,7 @@ private:
         ClearImage,
         ImageFitOption,
         AccentSwatch,
+        PickAccentColor,
         OpacitySlider,
         SizeSlider,
         SizeColsSlider,

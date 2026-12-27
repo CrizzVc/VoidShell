@@ -1,6 +1,7 @@
 #include "ui/WidgetManagerWindow.hpp"
 
 #include <dwmapi.h>
+#include <commdlg.h>
 #include <windowsx.h>
 
 #include <algorithm>
@@ -62,6 +63,7 @@ struct SizePreset {
 };
 
 constexpr SizePreset kClockSizePresets[] = {
+    { 3, 1, L"3×1" },
     { 2, 2, L"2×2" },
     { 3, 2, L"3×2" },
     { 4, 2, L"4×2" }
@@ -397,7 +399,7 @@ void WidgetManagerWindow::ApplyDiscreteSliderAt(HitKind kind, float dipX) {
         if (kind == HitKind::SizeSlider) {
             if (cfg.kind != WidgetKind::Image) {
                 const bool isMusic = (cfg.kind == WidgetKind::Music);
-                const int presetCount = isMusic ? 4 : 3;
+                const int presetCount = 4;
                 if (step < 0 || step >= presetCount) {
                     return;
                 }
@@ -647,6 +649,30 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
         if (ok && callbacks_.onUpdateWidget && hit->value >= 0 && hit->value < kAccentPaletteCount) {
             cfg.accentRgb = kAccentPalette[hit->value].rgb;
             callbacks_.onUpdateWidget(cfg, false);
+            Render();
+        }
+        break;
+    }
+    case HitKind::PickAccentColor: {
+        auto [ok, cfg] = findSelected();
+        if (ok && cfg.kind == WidgetKind::Clock && callbacks_.onUpdateWidget) {
+            static COLORREF customColors[16]{};
+            CHOOSECOLORW dialog{};
+            dialog.lStructSize = sizeof(dialog);
+            dialog.hwndOwner = hwnd_;
+            dialog.rgbResult = RGB(
+                (cfg.accentRgb >> 16) & 0xFFu,
+                (cfg.accentRgb >> 8) & 0xFFu,
+                cfg.accentRgb & 0xFFu
+            );
+            dialog.lpCustColors = customColors;
+            dialog.Flags = CC_FULLOPEN | CC_RGBINIT;
+            if (::ChooseColorW(&dialog)) {
+                cfg.accentRgb = (static_cast<std::uint32_t>(GetRValue(dialog.rgbResult)) << 16)
+                    | (static_cast<std::uint32_t>(GetGValue(dialog.rgbResult)) << 8)
+                    | static_cast<std::uint32_t>(GetBValue(dialog.rgbResult));
+                callbacks_.onUpdateWidget(cfg, false);
+            }
             Render();
         }
         break;
@@ -1497,7 +1523,7 @@ void WidgetManagerWindow::DrawEditWidgetPage(
     const float halfW = (contentW - 28.0f) * 0.5f;
 
     if (hasAccent) {
-        DrawTextStr(rt, L"COLOR DE ACENTO", secFmt.Get(), D2D1::RectF(left, y, left + halfW, y + 18.0f), textSub.Get());
+        DrawTextStr(rt, L"COLOR PRINCIPAL", secFmt.Get(), D2D1::RectF(left, y, left + halfW, y + 18.0f), textSub.Get());
         for (int i = 0; i < kAccentPaletteCount; ++i) {
             const float cx = left + 16.0f + i * 40.0f;
             const float cy = y + 40.0f;
@@ -1512,6 +1538,19 @@ void WidgetManagerWindow::DrawEditWidgetPage(
             rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(cx, cy), 11.0f, 11.0f), swBrush.Get());
             hitRegions_.push_back({ D2D1::RectF(cx - 16.0f, cy - 16.0f, cx + 16.0f, cy + 16.0f), HitKind::AccentSwatch, selected.id, i });
         }
+
+        const D2D1_RECT_F customRect = D2D1::RectF(left + halfW - 104.0f, y + 25.0f, left + halfW, y + 55.0f);
+        const bool customHovered = (hoveredKind_ == HitKind::PickAccentColor);
+        rt->FillRoundedRectangle(
+            D2D1::RoundedRect(customRect, 7.0f, 7.0f),
+            customHovered ? cardHov.Get() : cardBg.Get()
+        );
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(customRect, 7.0f, 7.0f), border.Get(), 1.0f);
+        Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> currentColorBrush;
+        rt->CreateSolidColorBrush(ClockWidget::RgbToColorF(selected.accentRgb, 1.0f), currentColorBrush.GetAddressOf());
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(customRect.left + 16.0f, (customRect.top + customRect.bottom) * 0.5f), 7.0f, 7.0f), currentColorBrush.Get());
+        DrawTextStr(rt, L"Elegir...", valFmt.Get(), D2D1::RectF(customRect.left + 29.0f, customRect.top, customRect.right - 5.0f, customRect.bottom), textMain.Get());
+        hitRegions_.push_back({ customRect, HitKind::PickAccentColor, selected.id, 0 });
     }
 
     const float opLeft = left + halfW + 28.0f;
@@ -1558,7 +1597,7 @@ void WidgetManagerWindow::DrawEditWidgetPage(
             HitKind::SizeRowsSlider, selected.id
         );
     } else {
-        const int szCount = isMusic ? 4 : 3;
+        const int szCount = 4;
         const SizePreset* szPresets = isMusic ? kMusicSizePresets : kClockSizePresets;
         int activeIdx = 0;
         for (int i = 0; i < szCount; ++i) {
