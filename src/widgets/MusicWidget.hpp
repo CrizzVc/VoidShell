@@ -41,7 +41,12 @@ public:
         MediaMonitor* mediaMonitor
     );
 
-    static MusicLayout ComputeLayout(const D2D1_RECT_F& bounds, MusicStyle style) noexcept;
+    static MusicLayout ComputeLayout(
+        const D2D1_RECT_F& bounds,
+        MusicStyle style,
+        int gridCols = 0,
+        int gridRows = 0
+    ) noexcept;
 
     // Shared Direct2D renderer used on the desktop widget AND in the Widget Manager preview.
     static void DrawMusicCard(

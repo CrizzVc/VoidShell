@@ -301,7 +301,7 @@ bool IsCompactStrip(float cw, float ch) noexcept {
     return ch < 106.0f || (cw / std::max(1.0f, ch)) >= 2.85f;
 }
 
-MusicLayout MusicWidget::ComputeLayout(const D2D1_RECT_F& bounds, MusicStyle style) noexcept {
+MusicLayout MusicWidget::ComputeLayout(const D2D1_RECT_F& bounds, MusicStyle style, int gridCols, int gridRows) noexcept {
     MusicLayout l{};
     const float w = std::max(1.0f, bounds.right - bounds.left);
     const float h = std::max(1.0f, bounds.bottom - bounds.top);
@@ -313,7 +313,10 @@ MusicLayout MusicWidget::ComputeLayout(const D2D1_RECT_F& bounds, MusicStyle sty
     const bool compact = IsCompactStrip(cw, ch);
 
     if (style == MusicStyle::SplitLight) {
-        const float artW = std::clamp(std::min(ch, cw * 0.40f), 46.0f, cw * 0.46f);
+        const bool reducedSplit = gridRows == 2 && (gridCols == 3 || gridCols == 4);
+        const float artW = reducedSplit
+            ? std::clamp(std::min(ch, cw * 0.48f), 46.0f, cw * 0.50f)
+            : std::clamp(std::min(ch, cw * 0.40f), 46.0f, cw * 0.46f);
         l.art = D2D1::RectF(l.card.left, l.card.top, l.card.left + artW, l.card.bottom);
         l.rightPanel = D2D1::RectF(l.art.right, l.card.top, l.card.right, l.card.bottom);
 
@@ -323,7 +326,9 @@ MusicLayout MusicWidget::ComputeLayout(const D2D1_RECT_F& bounds, MusicStyle sty
         const float panelR = l.rightPanel.right - padX;
 
         const float outR = std::clamp(ch * 0.11f, 8.0f, 14.0f);
-        l.outputHit = D2D1::RectF(panelR - outR * 2.0f, l.rightPanel.top + padY, panelR, l.rightPanel.top + padY + outR * 2.0f);
+        if (!reducedSplit) {
+            l.outputHit = D2D1::RectF(panelR - outR * 2.0f, l.rightPanel.top + padY, panelR, l.rightPanel.top + padY + outR * 2.0f);
+        }
 
         if (compact) {
             // Compact 5x1 SplitLight: no progress bar and no time counter; controls sit cleanly in bottom half.
@@ -344,9 +349,9 @@ MusicLayout MusicWidget::ComputeLayout(const D2D1_RECT_F& bounds, MusicStyle sty
         }
 
         const float barY = l.rightPanel.top + ch * 0.54f;
-        const float timeW = std::clamp((panelR - panelL) * 0.22f, 34.0f, 44.0f);
+        const float timeW = reducedSplit ? 0.0f : std::clamp((panelR - panelL) * 0.22f, 34.0f, 44.0f);
         const float barH = std::clamp(ch * 0.022f, 2.5f, 4.0f);
-        l.progressTrack = D2D1::RectF(panelL, barY - barH * 0.5f, panelR - timeW - 8.0f, barY + barH * 0.5f);
+        l.progressTrack = D2D1::RectF(panelL, barY - barH * 0.5f, panelR - timeW - (timeW > 0.0f ? 8.0f : 0.0f), barY + barH * 0.5f);
         l.progressHit = D2D1::RectF(l.progressTrack.left - 4.0f, barY - 12.0f, l.progressTrack.right + 4.0f, barY + 12.0f);
 
         const float ctrlY = (l.progressTrack.bottom + l.rightPanel.bottom) * 0.5f + 1.0f;
@@ -354,11 +359,18 @@ MusicLayout MusicWidget::ComputeLayout(const D2D1_RECT_F& bounds, MusicStyle sty
         const float centerX = (panelL + panelR) * 0.5f;
         const float spacing = std::clamp((panelR - panelL) * 0.19f, 26.0f, 46.0f);
 
-        l.repeatHit = D2D1::RectF(panelL, ctrlY - hitR, panelL + hitR * 2.0f, ctrlY + hitR);
-        l.prevHit = D2D1::RectF(centerX - spacing - hitR, ctrlY - hitR, centerX - spacing + hitR, ctrlY + hitR);
-        l.playPauseHit = D2D1::RectF(centerX - hitR, ctrlY - hitR, centerX + hitR, ctrlY + hitR);
-        l.nextHit = D2D1::RectF(centerX + spacing - hitR, ctrlY - hitR, centerX + spacing + hitR, ctrlY + hitR);
-        l.likeHit = D2D1::RectF(panelR - hitR * 2.0f, ctrlY - hitR, panelR, ctrlY + hitR);
+        const bool onlyPlayAndNext = reducedSplit && gridCols == 3;
+        const float playX = onlyPlayAndNext ? centerX - spacing * 0.9f : centerX;
+        const float nextX = onlyPlayAndNext ? centerX + spacing * 0.9f : centerX + spacing;
+        if (!reducedSplit) {
+            l.repeatHit = D2D1::RectF(panelL, ctrlY - hitR, panelL + hitR * 2.0f, ctrlY + hitR);
+            l.likeHit = D2D1::RectF(panelR - hitR * 2.0f, ctrlY - hitR, panelR, ctrlY + hitR);
+        }
+        if (!onlyPlayAndNext) {
+            l.prevHit = D2D1::RectF(centerX - spacing - hitR, ctrlY - hitR, centerX - spacing + hitR, ctrlY + hitR);
+        }
+        l.playPauseHit = D2D1::RectF(playX - hitR, ctrlY - hitR, playX + hitR, ctrlY + hitR);
+        l.nextHit = D2D1::RectF(nextX - hitR, ctrlY - hitR, nextX + hitR, ctrlY + hitR);
         return l;
     }
 
@@ -445,13 +457,16 @@ void MusicWidget::DrawMusicCard(
         return;
     }
 
-    const MusicLayout l = ComputeLayout(bounds, config.musicStyle);
+    const MusicLayout l = ComputeLayout(bounds, config.musicStyle, config.gridCols, config.gridRows);
     const float cw = l.card.right - l.card.left;
     const float ch = l.card.bottom - l.card.top;
     if (cw < 40.0f || ch < 36.0f) {
         return;
     }
     const bool compact = IsCompactStrip(cw, ch);
+    const bool reducedSplit = config.musicStyle == MusicStyle::SplitLight &&
+        config.gridRows == 2 && (config.gridCols == 3 || config.gridCols == 4);
+    const bool onlyPlayAndNext = reducedSplit && config.gridCols == 3;
 
     Microsoft::WRL::ComPtr<ID2D1Factory> factory;
     rt->GetFactory(factory.GetAddressOf());
@@ -545,7 +560,7 @@ void MusicWidget::DrawMusicCard(
         const float padY = std::clamp(ch * 0.11f, 7.0f, 18.0f);
         const float panelL = l.rightPanel.left + padX;
         const float panelR = l.rightPanel.right - padX;
-        const float textR = l.outputHit.left - 8.0f;
+        const float textR = reducedSplit ? panelR : l.outputHit.left - 8.0f;
 
         const float titleSize = compact ? std::clamp(ch * 0.165f, 11.0f, 16.0f) : std::clamp(ch * 0.115f, 12.0f, 19.0f);
         const float artistSize = compact ? std::clamp(ch * 0.135f, 9.5f, 13.5f) : std::clamp(ch * 0.092f, 10.0f, 15.0f);
@@ -561,7 +576,7 @@ void MusicWidget::DrawMusicCard(
         }
 
         // Top-right badge
-        {
+        if (!reducedSplit) {
             const float bx = (l.outputHit.left + l.outputHit.right) * 0.5f;
             const float by = (l.outputHit.top + l.outputHit.bottom) * 0.5f;
             if (hoverControl == kCtrlOutput) {
@@ -570,7 +585,7 @@ void MusicWidget::DrawMusicCard(
             DrawSpotifyBadge(rt, factory.Get(), D2D1::Point2F(bx, by), std::clamp(ch * (compact ? 0.095f : 0.072f), 6.5f, 11.5f), (hoverControl == kCtrlOutput) ? iconBrush.Get() : badgeBg.Get(), whiteBrush.Get());
         }
 
-        // Progress bar + right-aligned elapsed time (hidden in compact 5x1 SplitLight per user request)
+        // Progress bar + right-aligned elapsed time (time hidden in reduced and compact layouts)
         if (!compact) {
             const float barH = l.progressTrack.bottom - l.progressTrack.top;
             const float trackR = barH * 0.5f;
@@ -585,11 +600,13 @@ void MusicWidget::DrawMusicCard(
             }
             rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(dotX, (l.progressTrack.top + l.progressTrack.bottom) * 0.5f), barH * 0.72f, barH * 0.72f), (hoverControl == kCtrlSeek) ? highlightBrush.Get() : trackFill.Get());
 
-            const std::wstring timeStr = (dur > 0.0) ? FormatSeconds(pos, false, true) : L"00:00";
-            auto timeFmt = CreateTrimmedTextFormat(dwriteFactory, L"Segoe UI", DWRITE_FONT_WEIGHT_REGULAR, std::clamp(ch * 0.074f, 9.0f, 12.5f), DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            const float barCY = (l.progressTrack.top + l.progressTrack.bottom) * 0.5f;
-            if (timeFmt) {
-                rt->DrawText(timeStr.c_str(), static_cast<UINT32>(timeStr.size()), timeFmt.Get(), D2D1::RectF(l.progressTrack.right + 4.0f, barCY - 10.0f, panelR, barCY + 10.0f), subBrush.Get());
+            if (!reducedSplit) {
+                const std::wstring timeStr = (dur > 0.0) ? FormatSeconds(pos, false, true) : L"00:00";
+                auto timeFmt = CreateTrimmedTextFormat(dwriteFactory, L"Segoe UI", DWRITE_FONT_WEIGHT_REGULAR, std::clamp(ch * 0.074f, 9.0f, 12.5f), DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                const float barCY = (l.progressTrack.top + l.progressTrack.bottom) * 0.5f;
+                if (timeFmt) {
+                    rt->DrawText(timeStr.c_str(), static_cast<UINT32>(timeStr.size()), timeFmt.Get(), D2D1::RectF(l.progressTrack.right + 4.0f, barCY - 10.0f, panelR, barCY + 10.0f), subBrush.Get());
+                }
             }
         }
 
@@ -605,11 +622,13 @@ void MusicWidget::DrawMusicCard(
 
         const float iconSz = std::clamp(ch * (compact ? 0.092f : 0.072f), 7.0f, 12.0f);
 
-        drawHoverCircle(l.repeatHit, kCtrlRepeat);
-        DrawRepeatIcon(rt, factory.Get(), D2D1::Point2F((l.repeatHit.left + l.repeatHit.right) * 0.5f, (l.repeatHit.top + l.repeatHit.bottom) * 0.5f), iconSz * 1.15f, repeatOn ? highlightBrush.Get() : iconBrush.Get());
+        if (!reducedSplit) {
+            drawHoverCircle(l.repeatHit, kCtrlRepeat);
+            DrawRepeatIcon(rt, factory.Get(), D2D1::Point2F((l.repeatHit.left + l.repeatHit.right) * 0.5f, (l.repeatHit.top + l.repeatHit.bottom) * 0.5f), iconSz * 1.15f, repeatOn ? highlightBrush.Get() : iconBrush.Get());
+        }
 
-        drawHoverCircle(l.prevHit, kCtrlPrev);
-        {
+        if (!onlyPlayAndNext) {
+            drawHoverCircle(l.prevHit, kCtrlPrev);
             const float px = (l.prevHit.left + l.prevHit.right) * 0.5f;
             const float py = (l.prevHit.top + l.prevHit.bottom) * 0.5f;
             const float tw = iconSz * 0.85f;
@@ -645,8 +664,10 @@ void MusicWidget::DrawMusicCard(
             DrawTriangle(rt, factory.Get(), D2D1::Point2F(px + tw * 1.0f, py), D2D1::Point2F(px + tw * 0.08f, py - th), D2D1::Point2F(px + tw * 0.08f, py + th), iconBrush.Get());
         }
 
-        drawHoverCircle(l.likeHit, kCtrlLike);
-        DrawHeartIcon(rt, factory.Get(), D2D1::Point2F((l.likeHit.left + l.likeHit.right) * 0.5f, (l.likeHit.top + l.likeHit.bottom) * 0.5f), iconSz * 1.25f, liked ? highlightBrush.Get() : iconBrush.Get(), liked);
+        if (!reducedSplit) {
+            drawHoverCircle(l.likeHit, kCtrlLike);
+            DrawHeartIcon(rt, factory.Get(), D2D1::Point2F((l.likeHit.left + l.likeHit.right) * 0.5f, (l.likeHit.top + l.likeHit.bottom) * 0.5f), iconSz * 1.25f, liked ? highlightBrush.Get() : iconBrush.Get(), liked);
+        }
 
         if (autoArrangeWarning) {
             rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(l.card.right - 9.0f, l.card.bottom - 9.0f), 3.2f, 3.2f), warnBrush.Get());
@@ -935,7 +956,12 @@ void MusicWidget::OnRender(ID2D1DCRenderTarget* rt, float width, float height) {
 }
 
 int MusicWidget::HitTestControl(POINT clientPt) const noexcept {
-    const MusicLayout l = ComputeLayout(D2D1::RectF(0.0f, 0.0f, static_cast<float>(width()), static_cast<float>(height())), config_.musicStyle);
+    const MusicLayout l = ComputeLayout(
+        D2D1::RectF(0.0f, 0.0f, static_cast<float>(width()), static_cast<float>(height())),
+        config_.musicStyle,
+        config_.gridCols,
+        config_.gridRows
+    );
     const float x = static_cast<float>(clientPt.x);
     const float y = static_cast<float>(clientPt.y);
 
@@ -980,7 +1006,12 @@ void MusicWidget::OnClick(POINT clientPt) {
         break;
     case kCtrlSeek:
         if (mediaMonitor_) {
-            const MusicLayout l = ComputeLayout(D2D1::RectF(0.0f, 0.0f, static_cast<float>(width()), static_cast<float>(height())), config_.musicStyle);
+            const MusicLayout l = ComputeLayout(
+                D2D1::RectF(0.0f, 0.0f, static_cast<float>(width()), static_cast<float>(height())),
+                config_.musicStyle,
+                config_.gridCols,
+                config_.gridRows
+            );
             const float w = l.progressTrack.right - l.progressTrack.left;
             if (w > 1.0f) {
                 const double frac = std::clamp(static_cast<double>(clientPt.x - l.progressTrack.left) / static_cast<double>(w), 0.0, 1.0);
