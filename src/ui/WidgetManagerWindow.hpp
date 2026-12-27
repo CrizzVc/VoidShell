@@ -14,6 +14,7 @@
 #include "core/MediaMonitor.hpp"
 #include "widgets/ClockConfig.hpp"
 #include "widgets/ClockWidget.hpp"
+#include "widgets/CalendarWidget.hpp"
 #include "widgets/ImageWidget.hpp"
 #include "widgets/MusicWidget.hpp"
 
@@ -81,6 +82,7 @@ private:
         AddWithStyle,
         AddMusicWidget,
         AddImageWidget,
+        AddCalendarWidget,
         OpenEditWidget,
         DeleteWidget,
         StyleOption,
@@ -90,6 +92,7 @@ private:
         ImageFitOption,
         AccentSwatch,
         PickAccentColor,
+        PickCalendarBackground,
         OpacitySlider,
         SizeSlider,
         SizeColsSlider,

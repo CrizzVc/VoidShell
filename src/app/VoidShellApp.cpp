@@ -344,6 +344,35 @@ bool VoidShellApp::SpawnWidget(const ClockConfig& config, bool resolveCollisions
         });
         music->SetExitCallback([]() { ::PostQuitMessage(0); });
         entry.music = std::move(music);
+    } else if (config.kind == WidgetKind::Calendar) {
+        auto calendar = std::make_unique<CalendarWidget>(d2dFactory_.Get(), dwriteFactory_.Get(), config);
+        if (!calendar->Create(hInstance_, L"VoidShell_CalendarWidget", wndTitle, initW, initH)) {
+            return false;
+        }
+        if (!desktopHost_.AnchorWidget(calendar->hwnd())) {
+            calendar->Destroy();
+            return false;
+        }
+        calendar->SetMoveCallback(onMove);
+        calendar->SetConfigChangedCallback([this](const ClockConfig& /*cfg*/) {
+            SaveConfig();
+            if (manager_ && manager_->IsVisible()) {
+                manager_->Refresh();
+            }
+        });
+        calendar->SetEditCallback([this, widgetId]() { OpenManager(widgetId); });
+        calendar->SetRemoveCallback([this, widgetId]() {
+            ::PostMessageW(hostHwnd_, WM_REMOVE_WIDGET_ASYNC, static_cast<WPARAM>(widgetId), 0);
+        });
+        calendar->SetForceResolveCallback([this]() {
+            grid_.RefreshMetrics();
+            RunUnifiedCollisionPass();
+        });
+        calendar->SetPresetCallback([this, widgetId](ClockSnapPreset preset) {
+            SnapWidget(widgetId, preset);
+        });
+        calendar->SetExitCallback([]() { ::PostQuitMessage(0); });
+        entry.calendar = std::move(calendar);
     } else if (config.kind == WidgetKind::Image) {
         auto image = std::make_unique<ImageWidget>(d2dFactory_.Get(), dwriteFactory_.Get(), config);
         if (!image->Create(hInstance_, L"VoidShell_ImageWidget", wndTitle, initW, initH)) {
@@ -452,6 +481,12 @@ std::uint32_t VoidShellApp::AddNewWidget(WidgetKind kind, ClockStyle initialStyl
         cfg.opacity = 0.92f;
         cfg.gridCols = 4;
         cfg.gridRows = 2;
+    } else if (kind == WidgetKind::Calendar) {
+        std::swprintf(nameBuf, 64, L"Calendario %u", cfg.id);
+        cfg.backgroundRgb = 0x263967;
+        cfg.opacity = 0.90f;
+        cfg.gridCols = 5;
+        cfg.gridRows = 4;
     } else {
         std::swprintf(nameBuf, 64, L"Reloj %u", cfg.id);
         cfg.style = initialStyle;

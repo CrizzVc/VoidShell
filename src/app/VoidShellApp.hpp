@@ -17,6 +17,7 @@
 #include "ui/WidgetManagerWindow.hpp"
 #include "widgets/ClockConfig.hpp"
 #include "widgets/ClockWidget.hpp"
+#include "widgets/CalendarWidget.hpp"
 #include "widgets/ImageWidget.hpp"
 #include "widgets/MusicWidget.hpp"
 
@@ -36,16 +37,19 @@ public:
 private:
     struct ActiveWidgetEntry {
         std::unique_ptr<ClockWidget> clock;
+        std::unique_ptr<CalendarWidget> calendar;
         std::unique_ptr<MusicWidget> music;
         std::unique_ptr<ImageWidget> image;
 
         LayeredWidget* base() const noexcept {
             if (clock) return clock.get();
+            if (calendar) return calendar.get();
             if (music) return music.get();
             return image.get();
         }
         const ClockConfig& config() const noexcept {
             if (clock) return clock->config();
+            if (calendar) return calendar->config();
             if (music) return music->config();
             return image->config();
         }
@@ -57,16 +61,19 @@ private:
         }
         void SetGridCell(int col, int row) noexcept {
             if (clock) clock->SetGridCell(col, row);
+            if (calendar) calendar->SetGridCell(col, row);
             if (music) music->SetGridCell(col, row);
             if (image) image->SetGridCell(col, row);
         }
         void SetStatusInfo(const ClockStatusInfo& info) {
             if (clock) clock->SetStatusInfo(info);
+            if (calendar) calendar->SetStatusInfo(info);
             if (music) music->SetStatusInfo(info);
             if (image) image->SetStatusInfo(info);
         }
         void SetConfig(const ClockConfig& cfg, bool redraw) {
             if (clock) clock->SetConfig(cfg, redraw);
+            if (calendar) calendar->SetConfig(cfg, redraw);
             if (music) music->SetConfig(cfg, redraw);
             if (image) image->SetConfig(cfg, redraw);
         }
@@ -74,6 +81,10 @@ private:
             if (clock) {
                 clock->StopClockTimer();
                 clock->Destroy();
+            }
+            if (calendar) {
+                calendar->StopCalendarTimer();
+                calendar->Destroy();
             }
             if (music) {
                 music->StopMusicTimer();

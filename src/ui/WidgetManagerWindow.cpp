@@ -1,5 +1,6 @@
 #include "ui/WidgetManagerWindow.hpp"
 
+#include <commdlg.h>
 #include <dwmapi.h>
 #include <commdlg.h>
 #include <windowsx.h>
@@ -74,6 +75,12 @@ constexpr SizePreset kMusicSizePresets[] = {
     { 3, 2, L"3×2" },
     { 4, 2, L"4×2" },
     { 5, 2, L"5×2" }
+};
+
+constexpr SizePreset kCalendarSizePresets[] = {
+    { 4, 3, L"4×3" },
+    { 5, 4, L"5×4" },
+    { 6, 4, L"6×4" }
 };
 
 struct SnapOption {
@@ -399,11 +406,14 @@ void WidgetManagerWindow::ApplyDiscreteSliderAt(HitKind kind, float dipX) {
         if (kind == HitKind::SizeSlider) {
             if (cfg.kind != WidgetKind::Image) {
                 const bool isMusic = (cfg.kind == WidgetKind::Music);
-                const int presetCount = 4;
+                const bool isCalendar = (cfg.kind == WidgetKind::Calendar);
+                const int presetCount = isCalendar ? 3 : 4;
                 if (step < 0 || step >= presetCount) {
                     return;
                 }
-                const auto& presets = isMusic ? kMusicSizePresets : kClockSizePresets;
+                const SizePreset* presets = isCalendar
+                    ? kCalendarSizePresets
+                    : (isMusic ? kMusicSizePresets : kClockSizePresets);
                 if (cfg.gridCols == presets[step].cols && cfg.gridRows == presets[step].rows) {
                     return;
                 }
@@ -568,6 +578,16 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
             Render();
         }
         break;
+    case HitKind::AddCalendarWidget:
+        if (callbacks_.onAddWidget) {
+            const std::uint32_t newId = callbacks_.onAddWidget(WidgetKind::Calendar, ClockStyle::Minimal, MusicStyle::ClassicDark);
+            if (newId != 0) {
+                selectedId_ = newId;
+                SetPage(Page::EditWidget);
+            }
+            Render();
+        }
+        break;
     case HitKind::AddImageWidget:
         if (callbacks_.onAddImageWidget) {
             std::wstring path;
@@ -669,6 +689,30 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
             dialog.Flags = CC_FULLOPEN | CC_RGBINIT;
             if (::ChooseColorW(&dialog)) {
                 cfg.accentRgb = (static_cast<std::uint32_t>(GetRValue(dialog.rgbResult)) << 16)
+                    | (static_cast<std::uint32_t>(GetGValue(dialog.rgbResult)) << 8)
+                    | static_cast<std::uint32_t>(GetBValue(dialog.rgbResult));
+                callbacks_.onUpdateWidget(cfg, false);
+            }
+            Render();
+        }
+        break;
+    }
+    case HitKind::PickCalendarBackground: {
+        auto [ok, cfg] = findSelected();
+        if (ok && cfg.kind == WidgetKind::Calendar && callbacks_.onUpdateWidget) {
+            static COLORREF customColors[16]{};
+            CHOOSECOLORW dialog{};
+            dialog.lStructSize = sizeof(dialog);
+            dialog.hwndOwner = hwnd_;
+            dialog.rgbResult = RGB(
+                (cfg.backgroundRgb >> 16) & 0xFFu,
+                (cfg.backgroundRgb >> 8) & 0xFFu,
+                cfg.backgroundRgb & 0xFFu
+            );
+            dialog.lpCustColors = customColors;
+            dialog.Flags = CC_FULLOPEN | CC_RGBINIT;
+            if (::ChooseColorW(&dialog)) {
+                cfg.backgroundRgb = (static_cast<std::uint32_t>(GetRValue(dialog.rgbResult)) << 16)
                     | (static_cast<std::uint32_t>(GetGValue(dialog.rgbResult)) << 8)
                     | static_cast<std::uint32_t>(GetBValue(dialog.rgbResult));
                 callbacks_.onUpdateWidget(cfg, false);
@@ -1124,7 +1168,44 @@ void WidgetManagerWindow::DrawHomePage(
     DrawTextStr(rt, L"+ Elegir imagen...", pillFmt.Get(), imgPill, imgHov ? textMain.Get() : accent.Get());
     hitRegions_.push_back({ imgRect, HitKind::AddImageWidget, 0, 0 });
 
-    const float totalHeight = (imgY + scrollY_) + imgCardH + 22.0f;
+    const float calendarY = imgY + imgCardH + 16.0f;
+    const float calendarCardH = 136.0f;
+    const D2D1_RECT_F calendarRect = D2D1::RectF(left, calendarY, right, calendarY + calendarCardH);
+    const bool calendarHovered = (hoveredKind_ == HitKind::AddCalendarWidget);
+    rt->FillRoundedRectangle(D2D1::RoundedRect(calendarRect, 14.0f, 14.0f), calendarHovered ? cardHov.Get() : cardBg.Get());
+    rt->DrawRoundedRectangle(D2D1::RoundedRect(calendarRect, 14.0f, 14.0f), calendarHovered ? accent.Get() : border.Get(), calendarHovered ? 1.6f : 1.0f);
+
+    ClockConfig calendarPreviewCfg{};
+    calendarPreviewCfg.kind = WidgetKind::Calendar;
+    calendarPreviewCfg.gridCols = 5;
+    calendarPreviewCfg.gridRows = 4;
+    calendarPreviewCfg.backgroundRgb = 0x263967;
+    calendarPreviewCfg.opacity = 0.94f;
+    CalendarWidget::DrawCalendarCard(
+        rt,
+        dwriteFactory_,
+        D2D1::RectF(calendarRect.left + 12.0f, calendarRect.top + 10.0f, calendarRect.left + 220.0f, calendarRect.bottom - 10.0f),
+        calendarPreviewCfg,
+        false,
+        false,
+        false
+    );
+
+    const float calendarInfoLeft = calendarRect.left + 238.0f;
+    DrawTextStr(rt, L"Calendario", cardTitleFmt.Get(), D2D1::RectF(calendarInfoLeft, calendarRect.top + 20.0f, right - 18.0f, calendarRect.top + 44.0f), textMain.Get());
+    DrawTextStr(rt, L"Vista mensual con navegación y el día actual resaltado. Fondo opcional y personalizable.", descFmt.Get(), D2D1::RectF(calendarInfoLeft, calendarRect.top + 47.0f, right - 18.0f, calendarRect.top + 83.0f), textSub.Get());
+
+    const D2D1_RECT_F calendarPill = D2D1::RectF(calendarInfoLeft, calendarRect.bottom - 40.0f, calendarInfoLeft + 122.0f, calendarRect.bottom - 12.0f);
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> calendarPillBg;
+    rt->CreateSolidColorBrush(
+        calendarHovered ? D2D1::ColorF(0.38f, 0.65f, 0.98f, 0.95f) : D2D1::ColorF(0.38f, 0.65f, 0.98f, 0.18f),
+        calendarPillBg.GetAddressOf()
+    );
+    rt->FillRoundedRectangle(D2D1::RoundedRect(calendarPill, 7.0f, 7.0f), calendarPillBg.Get());
+    DrawTextStr(rt, L"+ Agregar calendario", pillFmt.Get(), calendarPill, calendarHovered ? textMain.Get() : accent.Get());
+    hitRegions_.push_back({ calendarRect, HitKind::AddCalendarWidget, 0, 0 });
+
+    const float totalHeight = (calendarY + scrollY_) + calendarCardH + 22.0f;
     maxScrollY_ = std::max(0.0f, totalHeight - h);
     scrollY_ = std::clamp(scrollY_, 0.0f, maxScrollY_);
 }
@@ -1208,7 +1289,8 @@ void WidgetManagerWindow::DrawActiveWidgetsPage(
         Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> itemAccent;
         rt->CreateSolidColorBrush(
             item.kind == WidgetKind::Clock ? ClockWidget::RgbToColorF(item.accentRgb, 1.0f)
-                                           : D2D1::ColorF(0.92f, 0.94f, 0.97f, 1.0f),
+                : (item.kind == WidgetKind::Calendar ? ClockWidget::RgbToColorF(item.backgroundRgb, 1.0f)
+                                                     : D2D1::ColorF(0.92f, 0.94f, 0.97f, 1.0f)),
             itemAccent.GetAddressOf()
         );
 
@@ -1241,6 +1323,16 @@ void WidgetManagerWindow::DrawActiveWidgetsPage(
                 false,
                 false
             );
+        } else if (item.kind == WidgetKind::Calendar) {
+            CalendarWidget::DrawCalendarCard(
+                rt,
+                dwriteFactory_,
+                D2D1::RectF(cRect.left + 14.0f, cRect.top + 14.0f, cRect.left + 132.0f, cRect.bottom - 14.0f),
+                item,
+                false,
+                false,
+                false
+            );
         } else {
             ClockWidget::DrawClockCard(
                 rt,
@@ -1261,6 +1353,8 @@ void WidgetManagerWindow::DrawActiveWidgetsPage(
         wchar_t meta1[80]{};
         if (item.kind == WidgetKind::Music) {
             std::swprintf(meta1, 80, L"Estilo: %s", MusicStyleName(item.musicStyle));
+        } else if (item.kind == WidgetKind::Calendar) {
+            std::swprintf(meta1, 80, L"Vista mensual");
         } else if (item.kind == WidgetKind::Image) {
             const std::wstring fileName = ImageWidget::FileNameFromPath(item.imagePath);
             if (fileName.empty()) {
@@ -1282,7 +1376,8 @@ void WidgetManagerWindow::DrawActiveWidgetsPage(
         Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> pillBg;
         rt->CreateSolidColorBrush(
             item.kind == WidgetKind::Clock ? ClockWidget::RgbToColorF(item.accentRgb, isHov ? 0.30f : 0.16f)
-                                           : D2D1::ColorF(0.92f, 0.94f, 0.97f, isHov ? 0.30f : 0.16f),
+                : (item.kind == WidgetKind::Calendar ? ClockWidget::RgbToColorF(item.backgroundRgb, isHov ? 0.30f : 0.16f)
+                                                     : D2D1::ColorF(0.92f, 0.94f, 0.97f, isHov ? 0.30f : 0.16f)),
             pillBg.GetAddressOf()
         );
         rt->FillRoundedRectangle(D2D1::RoundedRect(editPill, 7.0f, 7.0f), pillBg.Get());
@@ -1319,9 +1414,11 @@ void WidgetManagerWindow::DrawEditWidgetPage(
     rt->CreateSolidColorBrush(D2D1::ColorF(0.132f, 0.162f, 0.225f, 1.0f), cardHov.GetAddressOf());
     rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.12f), border.GetAddressOf());
     const bool hasAccent = (selected.kind == WidgetKind::Clock);
+    const bool isCalendar = (selected.kind == WidgetKind::Calendar);
     rt->CreateSolidColorBrush(
         hasAccent ? ClockWidget::RgbToColorF(selected.accentRgb, 1.0f)
-                  : D2D1::ColorF(0.92f, 0.94f, 0.97f, 1.0f),
+            : (isCalendar ? ClockWidget::RgbToColorF(selected.backgroundRgb, 1.0f)
+                          : D2D1::ColorF(0.92f, 0.94f, 0.97f, 1.0f)),
         accent.GetAddressOf()
     );
     rt->CreateSolidColorBrush(D2D1::ColorF(0.95f, 0.96f, 0.98f, 1.0f), textMain.GetAddressOf());
@@ -1352,6 +1449,8 @@ void WidgetManagerWindow::DrawEditWidgetPage(
         std::swprintf(heading, 128, L"Editando %s  ·  %s", selected.name.c_str(), MusicStyleName(selected.musicStyle));
     } else if (isImage) {
         std::swprintf(heading, 128, L"Editando %s  ·  Imagen (%d×%d)", selected.name.c_str(), selected.gridCols, selected.gridRows);
+    } else if (isCalendar) {
+        std::swprintf(heading, 128, L"Editando %s  ·  Calendario", selected.name.c_str());
     } else {
         std::swprintf(heading, 128, L"Editando %s  ·  %s", selected.name.c_str(), ClockStyleName(selected.style));
     }
@@ -1388,13 +1487,17 @@ void WidgetManagerWindow::DrawEditWidgetPage(
             GetPreviewImageBitmap(rt_.Get(), selected.imagePath),
             false, false, false
         );
+    } else if (isCalendar) {
+        CalendarWidget::DrawCalendarCard(rt, dwriteFactory_, prevBounds, selected, false, false, false);
     } else {
         ClockWidget::DrawClockCard(rt, dwriteFactory_, prevBounds, selected, time, false, false, false);
     }
 
     float y = stageRect.bottom + 18.0f;
 
-    DrawTextStr(rt, isImage ? L"IMAGEN Y AJUSTE" : L"ESTILO DE DISEÑO", secFmt.Get(), D2D1::RectF(left, y, right, y + 18.0f), textSub.Get());
+    const wchar_t* sectionTitle = isImage ? L"IMAGEN Y AJUSTE"
+        : (isCalendar ? L"VISTA DEL CALENDARIO" : L"ESTILO DE DISEÑO");
+    DrawTextStr(rt, sectionTitle, secFmt.Get(), D2D1::RectF(left, y, right, y + 18.0f), textSub.Get());
     y += 22.0f;
 
     if (isImage) {
@@ -1485,6 +1588,9 @@ void WidgetManagerWindow::DrawEditWidgetPage(
             hitRegions_.push_back({ sRect, HitKind::MusicStyleOption, selected.id, i });
         }
         y += styleCardH + 20.0f;
+    } else if (isCalendar) {
+        DrawTextStr(rt, L"Usa las flechas del widget para cambiar el mes.", backFmt.Get(), D2D1::RectF(left, y, right, y + 24.0f), textSub.Get());
+        y += 30.0f;
     } else {
         const float gap = 14.0f;
         const float styleCardW = (contentW - gap * 3.0f) / 4.0f;
@@ -1551,12 +1657,36 @@ void WidgetManagerWindow::DrawEditWidgetPage(
         rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(customRect.left + 16.0f, (customRect.top + customRect.bottom) * 0.5f), 7.0f, 7.0f), currentColorBrush.Get());
         DrawTextStr(rt, L"Elegir...", valFmt.Get(), D2D1::RectF(customRect.left + 29.0f, customRect.top, customRect.right - 5.0f, customRect.bottom), textMain.Get());
         hitRegions_.push_back({ customRect, HitKind::PickAccentColor, selected.id, 0 });
+    } else if (isCalendar) {
+        DrawTextStr(rt, L"FONDO DEL CALENDARIO", secFmt.Get(), D2D1::RectF(left, y, left + halfW, y + 18.0f), textSub.Get());
+        const D2D1_RECT_F toggleRect = D2D1::RectF(left, y + 25.0f, left + 112.0f, y + 56.0f);
+        const bool toggleHovered = (hoveredKind_ == HitKind::ToggleShowBackground);
+        rt->FillRoundedRectangle(D2D1::RoundedRect(toggleRect, 7.0f, 7.0f), toggleHovered ? cardHov.Get() : cardBg.Get());
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(toggleRect, 7.0f, 7.0f), selected.showBackground ? accent.Get() : border.Get(), selected.showBackground ? 1.5f : 1.0f);
+        DrawTextStr(rt, selected.showBackground ? L"Fondo: Sí" : L"Fondo: No", lblFmt.Get(), toggleRect, selected.showBackground ? textMain.Get() : textSub.Get());
+        hitRegions_.push_back({ toggleRect, HitKind::ToggleShowBackground, selected.id, 0 });
+
+        const D2D1_RECT_F colorRect = D2D1::RectF(left + 120.0f, y + 25.0f, left + halfW, y + 56.0f);
+        const bool colorHovered = (hoveredKind_ == HitKind::PickCalendarBackground);
+        rt->FillRoundedRectangle(D2D1::RoundedRect(colorRect, 7.0f, 7.0f), colorHovered ? cardHov.Get() : cardBg.Get());
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(colorRect, 7.0f, 7.0f), border.Get(), 1.0f);
+        Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> backgroundColorBrush;
+        rt->CreateSolidColorBrush(ClockWidget::RgbToColorF(selected.backgroundRgb, 1.0f), backgroundColorBrush.GetAddressOf());
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(colorRect.left + 16.0f, (colorRect.top + colorRect.bottom) * 0.5f), 7.0f, 7.0f), backgroundColorBrush.Get());
+        DrawTextStr(rt, L"Color...", valFmt.Get(), D2D1::RectF(colorRect.left + 29.0f, colorRect.top, colorRect.right - 5.0f, colorRect.bottom), textMain.Get());
+        hitRegions_.push_back({ colorRect, HitKind::PickCalendarBackground, selected.id, 0 });
     }
 
     const float opLeft = left + halfW + 28.0f;
-    const float opTrackLeft = hasAccent ? opLeft : left;
-    if (!hasAccent) {
-        DrawTextStr(rt, L"ESTILO NEUTRO (SIN ACENTO)", secFmt.Get(), D2D1::RectF(left, y, left + halfW, y + 18.0f), textSub.Get());
+    const float opTrackLeft = (hasAccent || isCalendar) ? opLeft : left;
+    if (!hasAccent && !isCalendar) {
+        DrawTextStr(
+            rt,
+            L"ESTILO NEUTRO (SIN ACENTO)",
+            secFmt.Get(),
+            D2D1::RectF(left, y, left + halfW, y + 18.0f),
+            textSub.Get()
+        );
     }
     DrawTextStr(rt, L"OPACIDAD", secFmt.Get(), D2D1::RectF(opTrackLeft, y, right - 48.0f, y + 18.0f), textSub.Get());
     wchar_t opText[16]{};
@@ -1597,8 +1727,10 @@ void WidgetManagerWindow::DrawEditWidgetPage(
             HitKind::SizeRowsSlider, selected.id
         );
     } else {
-        const int szCount = 4;
-        const SizePreset* szPresets = isMusic ? kMusicSizePresets : kClockSizePresets;
+        const int szCount = isCalendar ? 3 : 4;
+        const SizePreset* szPresets = isCalendar
+            ? kCalendarSizePresets
+            : (isMusic ? kMusicSizePresets : kClockSizePresets);
         int activeIdx = 0;
         for (int i = 0; i < szCount; ++i) {
             if (szPresets[i].cols == selected.gridCols && szPresets[i].rows == selected.gridRows) {
@@ -1616,7 +1748,7 @@ void WidgetManagerWindow::DrawEditWidgetPage(
             HitKind::SizeSlider, selected.id
         );
 
-        if (!isMusic) {
+        if (!isMusic && !isCalendar) {
             DrawTextStr(rt, L"OPCIONES", secFmt.Get(), D2D1::RectF(opLeft, y, right, y + 18.0f), textSub.Get());
             struct ToggleItem {
                 HitKind kind;
@@ -1647,7 +1779,7 @@ void WidgetManagerWindow::DrawEditWidgetPage(
                 DrawTextStr(rt, toggles[i].label, lblFmt.Get(), r, toggles[i].on ? textMain.Get() : textSub.Get());
                 hitRegions_.push_back({ r, toggles[i].kind, selected.id, 0 });
             }
-        } else {
+        } else if (isMusic) {
             DrawTextStr(rt, L"FONDO Y APARIENCIA", secFmt.Get(), D2D1::RectF(opLeft, y, right, y + 18.0f), textSub.Get());
             const D2D1_RECT_F blurToggle = D2D1::RectF(opLeft, y + 24.0f, right, y + 56.0f);
             const bool isHov = (hoveredKind_ == HitKind::ToggleBlurBg);
@@ -1655,6 +1787,9 @@ void WidgetManagerWindow::DrawEditWidgetPage(
             rt->DrawRoundedRectangle(D2D1::RoundedRect(blurToggle, 8.0f, 8.0f), selected.blurArtBackground ? accent.Get() : border.Get(), selected.blurArtBackground ? 1.5f : 1.0f);
             DrawTextStr(rt, selected.blurArtBackground ? L"Portada difuminada: Activa" : L"Portada difuminada: Inactiva", lblFmt.Get(), blurToggle, selected.blurArtBackground ? textMain.Get() : textSub.Get());
             hitRegions_.push_back({ blurToggle, HitKind::ToggleBlurBg, selected.id, 0 });
+        } else {
+            DrawTextStr(rt, L"VISTA MENSUAL", secFmt.Get(), D2D1::RectF(opLeft, y, right, y + 18.0f), textSub.Get());
+            DrawTextStr(rt, L"El día actual se resalta automáticamente.", backFmt.Get(), D2D1::RectF(opLeft, y + 22.0f, right, y + 52.0f), textSub.Get());
         }
     }
 

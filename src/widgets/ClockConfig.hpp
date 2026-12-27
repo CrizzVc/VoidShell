@@ -9,7 +9,8 @@ namespace voidshell {
 enum class WidgetKind : int {
     Clock = 0,
     Music = 1,
-    Image = 2
+    Image = 2,
+    Calendar = 3
 };
 
 enum class ImageFit : int {
@@ -38,6 +39,7 @@ inline constexpr const wchar_t* WidgetKindId(WidgetKind kind) noexcept {
     switch (kind) {
     case WidgetKind::Music: return L"music";
     case WidgetKind::Image: return L"image";
+    case WidgetKind::Calendar: return L"calendar";
     case WidgetKind::Clock:
     default:                return L"clock";
     }
@@ -46,6 +48,7 @@ inline constexpr const wchar_t* WidgetKindId(WidgetKind kind) noexcept {
 inline WidgetKind ParseWidgetKind(const std::wstring& value) noexcept {
     if (value == L"music") return WidgetKind::Music;
     if (value == L"image") return WidgetKind::Image;
+    if (value == L"calendar") return WidgetKind::Calendar;
     return WidgetKind::Clock;
 }
 
@@ -135,6 +138,7 @@ struct ClockConfig {
     ClockStyle style = ClockStyle::Minimal;
     MusicStyle musicStyle = MusicStyle::ClassicDark;
     std::uint32_t accentRgb = 0x60A5FA;
+    std::uint32_t backgroundRgb = 0x263967;
     float opacity = 0.72f; // Background card opacity [0.25 .. 0.96]
     int gridCol = 0;
     int gridRow = 0;

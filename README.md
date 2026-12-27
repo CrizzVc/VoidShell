@@ -11,8 +11,8 @@ Aplicación nativa para Windows (**C++20 + Direct2D/DirectWrite + Win32 API**) q
    - Click derecho ofrece acceso rápido a: *Abrir gestor*, *Agregar reloj*, *Agregar reproductor de música*, *Agregar imagen...*, *Reubicar iconos colisionando*, *Quitar todos los widgets* y *Salir*.
 2. **Gestor de widgets (`src/ui/WidgetManagerWindow.*`)**
    - Navegación lateral con **`Home`**, **`Active Widgets`** (con contador de activos) y **`Settings`**.
-   - **`Home`:** sección **Wallpapers** (fila de tarjetas grises placeholder) y sección **Widgets** (tarjeta destacada del **Reproductor de Música** + cuadrícula 2×2 con los 4 diseños de reloj: `Minimal`, `Analógico`, `Split` y `Anillo`, y tarjeta de **Imagen personalizada**). Hacer click en uno lo agrega al escritorio y abre su vista de edición.
-   - **`Active Widgets`:** cuadrícula con todos los widgets activos en el escritorio; al presionar cualquiera se abre su vista de edición con vista previa en vivo, slider de opacidad (`25%–96%`), tamaño en cuadrícula, posiciones rápidas y botón para quitarlo. Los relojes admiten tamaños `3×1`, `2×2`, `3×2` y `4×2`, además de elegir cualquier color principal; reproductores e imágenes usan un estilo neutro.
+   - **`Home`:** sección **Wallpapers** (fila de tarjetas grises placeholder) y sección **Widgets** (tarjeta destacada del **Reproductor de Música** + cuadrícula 2×2 con los 4 diseños de reloj: `Minimal`, `Analógico`, `Split` y `Anillo`, tarjetas de **Imagen personalizada** y **Calendario**). Hacer click en uno lo agrega al escritorio y abre su vista de edición.
+   - **`Active Widgets`:** cuadrícula con todos los widgets activos en el escritorio; al presionar cualquiera se abre su vista de edición con vista previa en vivo, slider de opacidad (`25%–96%`), tamaño en cuadrícula, posiciones rápidas y botón para quitarlo. Los relojes admiten tamaños `3×1`, `2×2`, `3×2` y `4×2`, además de elegir cualquier color principal. El calendario muestra el mes local, permite navegar con flechas y ofrece fondo opcional con color y opacidad editables.
    - **`Settings`:** información del escritorio/cuadrícula (`SHELLDLL_DefView`, tamaño de celda, iconos detectados, `AutoArrange`), acciones rápidas (*Reubicar iconos colisionando*, *Abrir carpeta de configuración*, *Quitar todos los widgets*, *Salir*).
    - Al cerrar el gestor (`X`), la ventana se oculta y la app continúa ejecutándose en la bandeja.
 3. **Reproductor de música en tiempo real (`src/core/MediaMonitor.*`, `src/widgets/MusicWidget.*`)**
@@ -24,10 +24,12 @@ Aplicación nativa para Windows (**C++20 + Direct2D/DirectWrite + Win32 API**) q
    - Usa `OpenProcess`, `VirtualAllocEx` y `ReadProcessMemory` sobre `explorer.exe` (64 bits) junto con `LVM_GETITEMSPACING`, `LVM_GETITEMPOSITION` y `LVM_SETITEMPOSITION`.
    - Ejecuta una **pasada de colisiones unificada** protegiendo simultáneamente las celdas de todos los widgets activos.
    - Escucha `EVENT_OBJECT_LOCATIONCHANGE` con `SetWinEventHook` filtrado por el PID de `explorer.exe` y reancla widgets + icono de bandeja ante reinicios de `explorer.exe` (`TaskbarCreated`).
-5. **Widget de imagen personalizable (`src/widgets/ImageWidget.*`)**
+5. **Calendario mensual (`src/widgets/CalendarWidget.*`)**
+   - Muestra el mes local de lunes a domingo, resalta el día actual y permite avanzar o retroceder con las flechas. Su fondo se puede ocultar, cambiar de color y ajustar de opacidad desde el gestor.
+6. **Widget de imagen personalizable (`src/widgets/ImageWidget.*`)**
    - Carga imágenes locales (PNG, JPG, BMP, WEBP, GIF, TIFF, ICO...) con **WIC** y las dibuja en la tarjeta con `ID2D1Bitmap`, admitiendo ajustes **Cubrir**, **Contener** y **Estirar**.
    - Ocupa de **2×2 a 10×4 casillas** (2–10 columnas y 2–4 filas, independientes), con opacidad editable, selección de archivo, arrastrar-y-soltar una imagen sobre el widget y menú contextual. Sin color de acento.
-6. **Persistencia (`src/core/ConfigStore.*`)**
+7. **Persistencia (`src/core/ConfigStore.*`)**
    - Guarda la lista de widgets activos (incluso si está vacía), su estilo, color, opacidad, tamaño y posición en `%APPDATA%\VoidShell\widgets.ini`. Los `widgets.ini` anteriores siguen cargando sin cambios.
 
 ## Compilación
