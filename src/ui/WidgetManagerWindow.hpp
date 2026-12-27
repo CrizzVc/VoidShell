@@ -93,6 +93,7 @@ private:
         AccentSwatch,
         PickAccentColor,
         PickCalendarBackground,
+        PickCalendarFont,
         OpacitySlider,
         SizeSlider,
         SizeColsSlider,

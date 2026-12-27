@@ -63,6 +63,14 @@ std::wstring FormatDate(const SYSTEMTIME& date, const wchar_t* format) {
     return {};
 }
 
+D2D1_COLOR_F DerivedFontColor(std::uint32_t rgb, float brightness, float alpha) noexcept {
+    D2D1_COLOR_F color = ClockWidget::RgbToColorF(rgb, alpha);
+    color.r *= brightness;
+    color.g *= brightness;
+    color.b *= brightness;
+    return color;
+}
+
 } // namespace
 
 CalendarWidget::CalendarWidget(ID2D1Factory* d2dFactory, IDWriteFactory* dwriteFactory, ClockConfig config)
@@ -96,14 +104,20 @@ void CalendarWidget::DrawCalendarCard(
         std::clamp(minDim * 0.07f, 8.0f, 20.0f)
     );
 
-    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> backgroundBrush, borderBrush, textBrush, mutedBrush, todayBrush, todayTextBrush, warningBrush;
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> backgroundBrush, borderBrush, textBrush, mutedBrush, fadedBrush, todayBrush, todayTextBrush, warningBrush;
     const D2D1_COLOR_F bg = ClockWidget::RgbToColorF(config.backgroundRgb, std::clamp(config.opacity, 0.25f, 0.96f));
+    const D2D1_COLOR_F fontColor = ClockWidget::RgbToColorF(config.calendarFontRgb, 0.97f);
+    const float fontBrightness = 0.299f * fontColor.r + 0.587f * fontColor.g + 0.114f * fontColor.b;
     rt->CreateSolidColorBrush(bg, backgroundBrush.GetAddressOf());
     rt->CreateSolidColorBrush(D2D1::ColorF(0.82f, 0.87f, 0.98f, hovered || dragging ? 0.48f : 0.22f), borderBrush.GetAddressOf());
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.96f, 0.97f, 1.0f, 0.97f), textBrush.GetAddressOf());
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.73f, 0.79f, 0.91f, 0.52f), mutedBrush.GetAddressOf());
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.96f, 0.97f, 1.0f, 0.98f), todayBrush.GetAddressOf());
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.11f, 0.16f, 0.28f, 1.0f), todayTextBrush.GetAddressOf());
+    rt->CreateSolidColorBrush(fontColor, textBrush.GetAddressOf());
+    rt->CreateSolidColorBrush(DerivedFontColor(config.calendarFontRgb, 0.68f, 0.94f), mutedBrush.GetAddressOf());
+    rt->CreateSolidColorBrush(DerivedFontColor(config.calendarFontRgb, 0.46f, 0.82f), fadedBrush.GetAddressOf());
+    rt->CreateSolidColorBrush(ClockWidget::RgbToColorF(config.calendarFontRgb, 0.98f), todayBrush.GetAddressOf());
+    rt->CreateSolidColorBrush(
+        fontBrightness > 0.52f ? D2D1::ColorF(0.08f, 0.10f, 0.16f, 1.0f) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f),
+        todayTextBrush.GetAddressOf()
+    );
     rt->CreateSolidColorBrush(D2D1::ColorF(0.98f, 0.75f, 0.20f, 0.95f), warningBrush.GetAddressOf());
 
     if (config.showBackground) {
@@ -226,7 +240,7 @@ void CalendarWidget::DrawCalendarCard(
         std::swprintf(dayText, 4, L"%d", day);
         DrawText(rt, dayText, dayFormat.Get(),
             D2D1::RectF(cx - cellW * 0.5f, cy - cellH * 0.5f, cx + cellW * 0.5f, cy + cellH * 0.5f),
-            isToday ? todayTextBrush.Get() : (inCurrentMonth ? textBrush.Get() : mutedBrush.Get()));
+            isToday ? todayTextBrush.Get() : (inCurrentMonth ? textBrush.Get() : fadedBrush.Get()));
     }
 
     if (autoArrangeWarning) {

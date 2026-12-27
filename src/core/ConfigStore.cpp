@@ -154,6 +154,8 @@ bool ConfigStore::Load(std::vector<ClockConfig>& outWidgets, std::uint32_t& outN
                 current.accentRgb = static_cast<std::uint32_t>(std::stoul(val, nullptr, 16)) & 0xFFFFFFu;
             } else if (key == "background") {
                 current.backgroundRgb = static_cast<std::uint32_t>(std::stoul(val, nullptr, 16)) & 0xFFFFFFu;
+            } else if (key == "calendar_font") {
+                current.calendarFontRgb = static_cast<std::uint32_t>(std::stoul(val, nullptr, 16)) & 0xFFFFFFu;
             } else if (key == "opacity") {
                 current.opacity = std::stof(val);
             } else if (key == "col") {
@@ -219,8 +221,11 @@ bool ConfigStore::Save(const std::vector<ClockConfig>& widgets, std::uint32_t ne
         out << "accent=" << WideToUtf8(accentBuf) << "\n";
         if (w.kind == WidgetKind::Calendar) {
             wchar_t backgroundBuf[16]{};
+            wchar_t fontBuf[16]{};
             std::swprintf(backgroundBuf, sizeof(backgroundBuf) / sizeof(wchar_t), L"%06X", w.backgroundRgb & 0xFFFFFFu);
+            std::swprintf(fontBuf, sizeof(fontBuf) / sizeof(wchar_t), L"%06X", w.calendarFontRgb & 0xFFFFFFu);
             out << "background=" << WideToUtf8(backgroundBuf) << "\n";
+            out << "calendar_font=" << WideToUtf8(fontBuf) << "\n";
         }
         out << "opacity=" << w.opacity << "\n";
         out << "col=" << w.gridCol << "\n";

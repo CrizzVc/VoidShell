@@ -721,6 +721,30 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
         }
         break;
     }
+    case HitKind::PickCalendarFont: {
+        auto [ok, cfg] = findSelected();
+        if (ok && cfg.kind == WidgetKind::Calendar && callbacks_.onUpdateWidget) {
+            static COLORREF customColors[16]{};
+            CHOOSECOLORW dialog{};
+            dialog.lStructSize = sizeof(dialog);
+            dialog.hwndOwner = hwnd_;
+            dialog.rgbResult = RGB(
+                (cfg.calendarFontRgb >> 16) & 0xFFu,
+                (cfg.calendarFontRgb >> 8) & 0xFFu,
+                cfg.calendarFontRgb & 0xFFu
+            );
+            dialog.lpCustColors = customColors;
+            dialog.Flags = CC_FULLOPEN | CC_RGBINIT;
+            if (::ChooseColorW(&dialog)) {
+                cfg.calendarFontRgb = (static_cast<std::uint32_t>(GetRValue(dialog.rgbResult)) << 16)
+                    | (static_cast<std::uint32_t>(GetGValue(dialog.rgbResult)) << 8)
+                    | static_cast<std::uint32_t>(GetBValue(dialog.rgbResult));
+                callbacks_.onUpdateWidget(cfg, false);
+            }
+            Render();
+        }
+        break;
+    }
     case HitKind::OpacitySlider:
         ApplyOpacityAt(pt.x);
         break;
@@ -1675,6 +1699,17 @@ void WidgetManagerWindow::DrawEditWidgetPage(
         rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(colorRect.left + 16.0f, (colorRect.top + colorRect.bottom) * 0.5f), 7.0f, 7.0f), backgroundColorBrush.Get());
         DrawTextStr(rt, L"Color...", valFmt.Get(), D2D1::RectF(colorRect.left + 29.0f, colorRect.top, colorRect.right - 5.0f, colorRect.bottom), textMain.Get());
         hitRegions_.push_back({ colorRect, HitKind::PickCalendarBackground, selected.id, 0 });
+
+        DrawTextStr(rt, L"COLOR PRINCIPAL DE FUENTE", secFmt.Get(), D2D1::RectF(left, y + 63.0f, left + halfW, y + 81.0f), textSub.Get());
+        const D2D1_RECT_F fontColorRect = D2D1::RectF(left, y + 86.0f, left + halfW, y + 117.0f);
+        const bool fontColorHovered = (hoveredKind_ == HitKind::PickCalendarFont);
+        rt->FillRoundedRectangle(D2D1::RoundedRect(fontColorRect, 7.0f, 7.0f), fontColorHovered ? cardHov.Get() : cardBg.Get());
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(fontColorRect, 7.0f, 7.0f), border.Get(), 1.0f);
+        Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> fontColorBrush;
+        rt->CreateSolidColorBrush(ClockWidget::RgbToColorF(selected.calendarFontRgb, 1.0f), fontColorBrush.GetAddressOf());
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(fontColorRect.left + 16.0f, (fontColorRect.top + fontColorRect.bottom) * 0.5f), 7.0f, 7.0f), fontColorBrush.Get());
+        DrawTextStr(rt, L"Elegir color de fuente...", valFmt.Get(), D2D1::RectF(fontColorRect.left + 29.0f, fontColorRect.top, fontColorRect.right - 5.0f, fontColorRect.bottom), textMain.Get());
+        hitRegions_.push_back({ fontColorRect, HitKind::PickCalendarFont, selected.id, 0 });
     }
 
     const float opLeft = left + halfW + 28.0f;
@@ -1705,7 +1740,7 @@ void WidgetManagerWindow::DrawEditWidgetPage(
     hitRegions_.push_back({ D2D1::RectF(opacityTrackRect_.left - 6.0f, opacityTrackRect_.top - 12.0f, opacityTrackRect_.right + 6.0f, opacityTrackRect_.bottom + 12.0f), HitKind::OpacitySlider, selected.id, 0 });
 
     // Tamaño (sliders discretos) + Opciones
-    y += 64.0f;
+    y += isCalendar ? 128.0f : 64.0f;
     if (isImage) {
         wchar_t colsVal[48], rowsVal[48], colsBubble[8], rowsBubble[8];
         std::swprintf(colsVal, 48, L"%d columnas", selected.gridCols);

@@ -139,6 +139,7 @@ struct ClockConfig {
     MusicStyle musicStyle = MusicStyle::ClassicDark;
     std::uint32_t accentRgb = 0x60A5FA;
     std::uint32_t backgroundRgb = 0x263967;
+    std::uint32_t calendarFontRgb = 0xF5F7FF; // 0xRRGGBB
     float opacity = 0.72f; // Background card opacity [0.25 .. 0.96]
     int gridCol = 0;
     int gridRow = 0;
