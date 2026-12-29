@@ -32,7 +32,8 @@ enum class ClockStyle : int {
 
 enum class MusicStyle : int {
     ClassicDark = 0,
-    SplitLight = 1
+    SplitLight = 1,
+    PanoramicDark = 2
 };
 
 inline constexpr const wchar_t* WidgetKindId(WidgetKind kind) noexcept {
@@ -96,15 +97,21 @@ inline ClockStyle ParseClockStyle(const std::wstring& value) noexcept {
 }
 
 inline constexpr const wchar_t* MusicStyleName(MusicStyle style) noexcept {
-    return style == MusicStyle::SplitLight ? L"Split Claro" : L"Clásico";
+    if (style == MusicStyle::SplitLight) return L"Split Claro";
+    if (style == MusicStyle::PanoramicDark) return L"Panorámico";
+    return L"Clásico";
 }
 
 inline constexpr const wchar_t* MusicStyleId(MusicStyle style) noexcept {
-    return style == MusicStyle::SplitLight ? L"split_light" : L"classic_dark";
+    if (style == MusicStyle::SplitLight) return L"split_light";
+    if (style == MusicStyle::PanoramicDark) return L"panoramic_dark";
+    return L"classic_dark";
 }
 
 inline MusicStyle ParseMusicStyle(const std::wstring& value) noexcept {
-    return value == L"split_light" ? MusicStyle::SplitLight : MusicStyle::ClassicDark;
+    if (value == L"split_light") return MusicStyle::SplitLight;
+    if (value == L"panoramic_dark") return MusicStyle::PanoramicDark;
+    return MusicStyle::ClassicDark;
 }
 
 inline constexpr const wchar_t* ImageFitName(ImageFit fit) noexcept {

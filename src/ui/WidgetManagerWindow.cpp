@@ -1059,9 +1059,9 @@ void WidgetManagerWindow::DrawHomePage(
     hitRegions_.push_back({ widgetsHdrRect, HitKind::GoActiveWidgets, 0, 0 });
     y += 44.0f;
 
-    // Featured Music Player row (2 styles: Clásico & Split Claro)
+    // Featured Music Player row (three styles)
     const float gridGap = 16.0f;
-    const float musicCardW = (contentW - gridGap) * 0.5f;
+    const float musicCardW = (contentW - gridGap * 2.0f) / 3.0f;
     const float musicCardH = 168.0f;
     MediaSnapshot previewMedia = media;
     if (!previewMedia.hasSession || previewMedia.title.empty()) {
@@ -1072,7 +1072,7 @@ void WidgetManagerWindow::DrawHomePage(
         previewMedia.hasSession = true;
     }
 
-    for (int m = 0; m < 2; ++m) {
+    for (int m = 0; m < 3; ++m) {
         const auto mStyle = static_cast<MusicStyle>(m);
         const float mx = left + static_cast<float>(m) * (musicCardW + gridGap);
         const D2D1_RECT_F mCard = D2D1::RectF(mx, y, mx + musicCardW, y + musicCardH);
@@ -1580,9 +1580,9 @@ void WidgetManagerWindow::DrawEditWidgetPage(
         y += 124.0f;
     } else if (isMusic) {
         const float gap = 14.0f;
-        const float styleCardW = (contentW - gap) * 0.5f;
+        const float styleCardW = (contentW - gap * 2.0f) / 3.0f;
         const float styleCardH = 104.0f;
-        for (int i = 0; i < 2; ++i) {
+        for (int i = 0; i < 3; ++i) {
             const auto mStyle = static_cast<MusicStyle>(i);
             const D2D1_RECT_F sRect = D2D1::RectF(left + i * (styleCardW + gap), y, left + i * (styleCardW + gap) + styleCardW, y + styleCardH);
             const bool isActive = (selected.musicStyle == mStyle);

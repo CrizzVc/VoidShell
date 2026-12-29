@@ -16,6 +16,7 @@ enum MusicMenuCmd : UINT {
     kCmdEditInManager = 1,
     kCmdStyleClassic = 5,
     kCmdStyleSplitLight = 6,
+    kCmdStylePanoramic = 8,
     kCmdToggleBlur = 7,
     kCmdPlayPause = 10,
     kCmdPrev = 11,
@@ -374,6 +375,34 @@ MusicLayout MusicWidget::ComputeLayout(const D2D1_RECT_F& bounds, MusicStyle sty
         return l;
     }
 
+    if (style == MusicStyle::PanoramicDark) {
+        const float pad = std::clamp(std::min(cw, ch) * 0.055f, 8.0f, 18.0f);
+        const float artSize = std::clamp(std::min(ch - pad * 2.0f, cw * 0.42f), 48.0f, ch - pad * 2.0f);
+        const float artY = l.card.top + (ch - artSize) * 0.5f;
+        l.art = D2D1::RectF(l.card.left + pad, artY, l.card.left + pad + artSize, artY + artSize);
+
+        const float panelL = l.art.right + pad;
+        const float panelR = l.card.right - pad;
+        const float barY = l.card.bottom - std::clamp(ch * 0.16f, 18.0f, 34.0f);
+        const float timeW = std::clamp((panelR - panelL) * 0.12f, 34.0f, 48.0f);
+        const float barH = std::clamp(ch * 0.018f, 3.0f, 5.0f);
+        l.progressTrack = D2D1::RectF(panelL + timeW + 6.0f, barY - barH * 0.5f, panelR - timeW - 6.0f, barY + barH * 0.5f);
+        l.progressHit = D2D1::RectF(l.progressTrack.left - 4.0f, barY - 12.0f, l.progressTrack.right + 4.0f, barY + 12.0f);
+
+        const float ctrlY = l.card.top + ch * 0.62f;
+        const float cx = (panelL + panelR) * 0.5f;
+        const float spacing = std::clamp((panelR - panelL) * 0.22f, 30.0f, 72.0f);
+        const float hitR = std::clamp(std::min(cw, ch) * 0.105f, 14.0f, 28.0f);
+        l.prevHit = D2D1::RectF(cx - spacing - hitR, ctrlY - hitR, cx - spacing + hitR, ctrlY + hitR);
+        l.playPauseHit = D2D1::RectF(cx - hitR, ctrlY - hitR, cx + hitR, ctrlY + hitR);
+        l.nextHit = D2D1::RectF(cx + spacing - hitR, ctrlY - hitR, cx + spacing + hitR, ctrlY + hitR);
+
+        const float topIconR = std::clamp(ch * 0.055f, 8.0f, 14.0f);
+        const float topY = l.card.top + pad + topIconR;
+        l.outputHit = D2D1::RectF(panelR - topIconR * 4.4f, topY - topIconR, panelR - topIconR * 2.4f, topY + topIconR);
+        return l;
+    }
+
     // ClassicDark layout
     const float padX = std::clamp(cw * 0.045f, 10.0f, 22.0f);
     const float padY = std::clamp(ch * (compact ? 0.12f : 0.095f), 8.0f, 20.0f);
@@ -672,6 +701,105 @@ void MusicWidget::DrawMusicCard(
         if (autoArrangeWarning) {
             rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(l.card.right - 9.0f, l.card.bottom - 9.0f), 3.2f, 3.2f), warnBrush.Get());
         }
+        return;
+    }
+
+    if (config.musicStyle == MusicStyle::PanoramicDark) {
+        Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> bgBrush, titleBrush, subBrush, trackBg, trackFill, iconBrush, hoverPill, artBg;
+        rt->CreateSolidColorBrush(D2D1::ColorF(0.075f, 0.075f, 0.082f, bgAlpha), bgBrush.GetAddressOf());
+        rt->CreateSolidColorBrush(D2D1::ColorF(0.98f, 0.98f, 0.99f, 0.98f), titleBrush.GetAddressOf());
+        rt->CreateSolidColorBrush(D2D1::ColorF(0.62f, 0.62f, 0.66f, 0.92f), subBrush.GetAddressOf());
+        rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.24f), trackBg.GetAddressOf());
+        rt->CreateSolidColorBrush(D2D1::ColorF(0.96f, 0.96f, 0.98f, 0.96f), trackFill.GetAddressOf());
+        rt->CreateSolidColorBrush(D2D1::ColorF(0.96f, 0.96f, 0.98f, 0.98f), iconBrush.GetAddressOf());
+        rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.11f), hoverPill.GetAddressOf());
+        rt->CreateSolidColorBrush(D2D1::ColorF(0.14f, 0.14f, 0.16f, 1.0f), artBg.GetAddressOf());
+
+        if (useBlurredBackdrop && blurredArtBitmap) {
+            Microsoft::WRL::ComPtr<ID2D1RoundedRectangleGeometry> cardClip;
+            Microsoft::WRL::ComPtr<ID2D1Layer> layer;
+            if (factory && SUCCEEDED(factory->CreateRoundedRectangleGeometry(cardRR, cardClip.GetAddressOf())) &&
+                SUCCEEDED(rt->CreateLayer(layer.GetAddressOf()))) {
+                rt->PushLayer(D2D1::LayerParameters(l.card, cardClip.Get()), layer.Get());
+                DrawBitmapAspectFill(rt, blurredArtBitmap, l.card);
+                rt->FillRectangle(l.card, bgBrush.Get());
+                rt->PopLayer();
+            } else {
+                rt->FillRoundedRectangle(cardRR, bgBrush.Get());
+            }
+        } else {
+            rt->FillRoundedRectangle(cardRR, bgBrush.Get());
+        }
+        rt->DrawRoundedRectangle(cardRR, borderBrush.Get(), dragging ? 1.5f : 1.0f);
+
+        const float artRadius = std::clamp((l.art.right - l.art.left) * 0.055f, 5.0f, 10.0f);
+        const D2D1_ROUNDED_RECT artRR = D2D1::RoundedRect(l.art, artRadius, artRadius);
+        if (artBitmap) {
+            Microsoft::WRL::ComPtr<ID2D1RoundedRectangleGeometry> clipGeom;
+            Microsoft::WRL::ComPtr<ID2D1Layer> layer;
+            if (factory && SUCCEEDED(factory->CreateRoundedRectangleGeometry(artRR, clipGeom.GetAddressOf())) &&
+                SUCCEEDED(rt->CreateLayer(layer.GetAddressOf()))) {
+                rt->PushLayer(D2D1::LayerParameters(l.art, clipGeom.Get()), layer.Get());
+                DrawBitmapAspectFill(rt, artBitmap, l.art);
+                rt->PopLayer();
+            }
+        } else {
+            rt->FillRoundedRectangle(artRR, artBg.Get());
+            auto noteFmt = CreateTrimmedTextFormat(dwriteFactory, L"Segoe UI Symbol", DWRITE_FONT_WEIGHT_REGULAR, std::clamp((l.art.right-l.art.left) * 0.30f, 14.0f, 28.0f), DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            if (noteFmt) rt->DrawText(L"♫", 1, noteFmt.Get(), l.art, subBrush.Get());
+        }
+        rt->DrawRoundedRectangle(artRR, borderBrush.Get(), 0.8f);
+
+        const float panelL = l.art.right + std::clamp(cw * 0.055f, 8.0f, 18.0f);
+        const float panelR = l.card.right - std::clamp(cw * 0.045f, 8.0f, 16.0f);
+        const float titleSize = std::clamp(ch * 0.105f, 12.0f, 22.0f);
+        const float artistSize = std::clamp(ch * 0.075f, 9.5f, 15.0f);
+        auto titleFmt = CreateTrimmedTextFormat(dwriteFactory, L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_SEMI_BOLD, titleSize, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        auto artistFmt = CreateTrimmedTextFormat(dwriteFactory, L"Segoe UI", DWRITE_FONT_WEIGHT_REGULAR, artistSize, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        if (titleFmt) rt->DrawText(titleStr.c_str(), static_cast<UINT32>(titleStr.size()), titleFmt.Get(), D2D1::RectF(panelL, l.card.top + ch * 0.12f, panelR, l.card.top + ch * 0.33f), titleBrush.Get());
+        if (artistFmt) rt->DrawText(artistStr.c_str(), static_cast<UINT32>(artistStr.size()), artistFmt.Get(), D2D1::RectF(panelL, l.card.top + ch * 0.31f, panelR, l.card.top + ch * 0.43f), subBrush.Get());
+
+        const float barCY = (l.progressTrack.top + l.progressTrack.bottom) * 0.5f;
+        const float barH = l.progressTrack.bottom - l.progressTrack.top;
+        rt->FillRoundedRectangle(D2D1::RoundedRect(l.progressTrack, barH * 0.5f, barH * 0.5f), trackBg.Get());
+        if (frac > 0.0) {
+            const float fillX = l.progressTrack.left + (l.progressTrack.right - l.progressTrack.left) * static_cast<float>(frac);
+            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(l.progressTrack.left, l.progressTrack.top, std::max(l.progressTrack.left + barH, fillX), l.progressTrack.bottom), barH * 0.5f, barH * 0.5f), trackFill.Get());
+        }
+        auto timeFmt = CreateTrimmedTextFormat(dwriteFactory, L"Segoe UI", DWRITE_FONT_WEIGHT_REGULAR, std::clamp(ch * 0.068f, 9.0f, 12.0f), DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        auto remainFmt = CreateTrimmedTextFormat(dwriteFactory, L"Segoe UI", DWRITE_FONT_WEIGHT_REGULAR, std::clamp(ch * 0.068f, 9.0f, 12.0f), DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        if (timeFmt) rt->DrawText(FormatSeconds(pos, false).c_str(), static_cast<UINT32>(FormatSeconds(pos, false).size()), timeFmt.Get(), D2D1::RectF(l.progressTrack.left - std::clamp(cw * 0.12f, 34.0f, 48.0f), barCY - 10.0f, l.progressTrack.left - 4.0f, barCY + 10.0f), subBrush.Get());
+        if (remainFmt) rt->DrawText(FormatSeconds(std::max(0.0, dur - pos), true).c_str(), static_cast<UINT32>(FormatSeconds(std::max(0.0, dur - pos), true).size()), remainFmt.Get(), D2D1::RectF(l.progressTrack.right + 4.0f, barCY - 10.0f, panelR, barCY + 10.0f), subBrush.Get());
+
+        auto drawHoverCircle = [&](const D2D1_RECT_F& hit, int id) {
+            if (hoverControl == id) {
+                const float mx = (hit.left + hit.right) * 0.5f;
+                const float my = (hit.top + hit.bottom) * 0.5f;
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(mx, my), (hit.right-hit.left)*0.48f, (hit.right-hit.left)*0.48f), hoverPill.Get());
+            }
+        };
+        const float iconSize = std::clamp(std::min(cw, ch) * 0.075f, 9.0f, 16.0f);
+        drawHoverCircle(l.prevHit, kCtrlPrev);
+        drawHoverCircle(l.playPauseHit, kCtrlPlayPause);
+        drawHoverCircle(l.nextHit, kCtrlNext);
+        const float px = (l.prevHit.left+l.prevHit.right)*0.5f;
+        const float py = (l.prevHit.top+l.prevHit.bottom)*0.5f;
+        DrawTriangle(rt, factory.Get(), D2D1::Point2F(px-iconSize*0.9f, py), D2D1::Point2F(px-iconSize*0.05f, py-iconSize*0.68f), D2D1::Point2F(px-iconSize*0.05f, py+iconSize*0.68f), iconBrush.Get());
+        DrawTriangle(rt, factory.Get(), D2D1::Point2F(px-iconSize*0.02f, py), D2D1::Point2F(px+iconSize*0.88f, py-iconSize*0.68f), D2D1::Point2F(px+iconSize*0.88f, py+iconSize*0.68f), iconBrush.Get());
+        const float pxc = (l.playPauseHit.left+l.playPauseHit.right)*0.5f;
+        const float pyc = (l.playPauseHit.top+l.playPauseHit.bottom)*0.5f;
+        if (media.isPlaying) {
+            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(pxc-iconSize*0.28f-iconSize*0.42f, pyc-iconSize*0.92f, pxc-iconSize*0.28f, pyc+iconSize*0.92f), 2.0f, 2.0f), iconBrush.Get());
+            rt->FillRoundedRectangle(D2D1::RoundedRect(D2D1::RectF(pxc+iconSize*0.28f, pyc-iconSize*0.92f, pxc+iconSize*0.28f+iconSize*0.42f, pyc+iconSize*0.92f), 2.0f, 2.0f), iconBrush.Get());
+        } else {
+            DrawTriangle(rt, factory.Get(), D2D1::Point2F(pxc+iconSize*0.85f, pyc), D2D1::Point2F(pxc-iconSize*0.55f, pyc-iconSize*0.96f), D2D1::Point2F(pxc-iconSize*0.55f, pyc+iconSize*0.96f), iconBrush.Get());
+        }
+        const float nx = (l.nextHit.left+l.nextHit.right)*0.5f;
+        const float ny = (l.nextHit.top+l.nextHit.bottom)*0.5f;
+        DrawTriangle(rt, factory.Get(), D2D1::Point2F(nx-iconSize*0.88f, ny), D2D1::Point2F(nx+iconSize*0.02f, ny-iconSize*0.68f), D2D1::Point2F(nx+iconSize*0.02f, ny+iconSize*0.68f), iconBrush.Get());
+        DrawTriangle(rt, factory.Get(), D2D1::Point2F(nx+iconSize*0.05f, ny), D2D1::Point2F(nx+iconSize*0.95f, ny-iconSize*0.68f), D2D1::Point2F(nx+iconSize*0.95f, ny+iconSize*0.68f), iconBrush.Get());
+
+        if (autoArrangeWarning) rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(l.card.right-9.0f,l.card.bottom-9.0f),3.2f,3.2f),warnBrush.Get());
         return;
     }
 
@@ -1054,6 +1182,7 @@ void MusicWidget::OnContextMenu(POINT screenPt) {
     HMENU styleMenu = ::CreatePopupMenu();
     ::AppendMenuW(styleMenu, MF_STRING | (config_.musicStyle == MusicStyle::ClassicDark ? MF_CHECKED : 0), kCmdStyleClassic, L"Clásico oscuro");
     ::AppendMenuW(styleMenu, MF_STRING | (config_.musicStyle == MusicStyle::SplitLight ? MF_CHECKED : 0), kCmdStyleSplitLight, L"Split claro");
+    ::AppendMenuW(styleMenu, MF_STRING | (config_.musicStyle == MusicStyle::PanoramicDark ? MF_CHECKED : 0), kCmdStylePanoramic, L"Panorámico");
     ::AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(styleMenu), L"Estilo de reproductor");
 
     ::AppendMenuW(menu, MF_STRING | (config_.blurArtBackground ? MF_CHECKED : 0), kCmdToggleBlur, L"Fondo difuminado (portada)");
@@ -1097,6 +1226,9 @@ void MusicWidget::OnContextMenu(POINT screenPt) {
         break;
     case kCmdStyleSplitLight:
         config_.musicStyle = MusicStyle::SplitLight; Render(); NotifyConfigChanged();
+        break;
+    case kCmdStylePanoramic:
+        config_.musicStyle = MusicStyle::PanoramicDark; Render(); NotifyConfigChanged();
         break;
     case kCmdToggleBlur:
         config_.blurArtBackground = !config_.blurArtBackground; Render(); NotifyConfigChanged();
