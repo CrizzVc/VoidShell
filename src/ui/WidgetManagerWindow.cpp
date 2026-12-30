@@ -186,6 +186,14 @@ void WidgetManagerWindow::SetPage(Page page) {
         hoveredValue_ = 0;
         draggingOpacity_ = false;
         draggingSlider_ = HitKind::None;
+
+        if (hwnd_ != nullptr && IsVisible()) {
+            if (page_ == Page::Home || page_ == Page::EditWidget) {
+                ::SetTimer(hwnd_, kPreviewTimerId, 1000, nullptr);
+            } else {
+                ::KillTimer(hwnd_, kPreviewTimerId);
+            }
+        }
     }
 }
 
@@ -202,7 +210,11 @@ void WidgetManagerWindow::Show(std::uint32_t selectWidgetId) {
     Refresh(selectedId_);
     ::ShowWindow(hwnd_, SW_SHOW);
     ::SetForegroundWindow(hwnd_);
-    ::SetTimer(hwnd_, kPreviewTimerId, 1000, nullptr);
+    if (page_ == Page::Home || page_ == Page::EditWidget) {
+        ::SetTimer(hwnd_, kPreviewTimerId, 1000, nullptr);
+    } else {
+        ::KillTimer(hwnd_, kPreviewTimerId);
+    }
 }
 
 void WidgetManagerWindow::Hide() const noexcept {
@@ -1001,9 +1013,16 @@ void WidgetManagerWindow::Render() {
         SetPage(Page::ActiveWidgets);
     }
 
-    const ClockTimeSnapshot time = ClockWidget::CaptureLocalTime(selected ? selected->use24Hour : true);
-    const MediaSnapshot media = callbacks_.mediaMonitor ? callbacks_.mediaMonitor->GetMetadataSnapshot() : MediaSnapshot{};
-    SyncPreviewArtBitmap(rt_.Get(), media);
+    const bool livePreview = page_ == Page::Home || page_ == Page::EditWidget;
+    const ClockTimeSnapshot time = page_ == Page::Settings
+        ? ClockTimeSnapshot{}
+        : ClockWidget::CaptureLocalTime(selected ? selected->use24Hour : true);
+    const MediaSnapshot media = livePreview && callbacks_.mediaMonitor
+        ? callbacks_.mediaMonitor->GetMetadataSnapshot()
+        : MediaSnapshot{};
+    if (livePreview) {
+        SyncPreviewArtBitmap(rt_.Get(), media);
+    }
 
     rt_->BeginDraw();
     rt_->Clear(D2D1::ColorF(0.055f, 0.067f, 0.090f, 1.0f)); // #0E1117
@@ -1016,7 +1035,7 @@ void WidgetManagerWindow::Render() {
         DrawHomePage(rt_.Get(), kSidebarWidth, contentW, h, time, media);
         break;
     case Page::ActiveWidgets:
-        DrawActiveWidgetsPage(rt_.Get(), kSidebarWidth, contentW, h, widgets, time, media);
+        DrawActiveWidgetsPage(rt_.Get(), kSidebarWidth, contentW, h, widgets, time);
         break;
     case Page::EditWidget:
         if (selected != nullptr) {
@@ -1375,8 +1394,7 @@ void WidgetManagerWindow::DrawActiveWidgetsPage(
     float w,
     float h,
     const std::vector<ClockConfig>& widgets,
-    const ClockTimeSnapshot& time,
-    const MediaSnapshot& media
+    const ClockTimeSnapshot& time
 ) {
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> textMain, textSub, cardBg, cardHov, border, accent, danger, btnBg;
     rt->CreateSolidColorBrush(D2D1::ColorF(0.95f, 0.96f, 0.98f, 1.0f), textMain.GetAddressOf());
@@ -1462,9 +1480,9 @@ void WidgetManagerWindow::DrawActiveWidgetsPage(
                 dwriteFactory_,
                 D2D1::RectF(cRect.left + 12.0f, cRect.top + 22.0f, cRect.left + 144.0f, cRect.bottom - 22.0f),
                 item,
-                media,
-                previewArtBitmap_.Get(),
-                previewBlurredBitmap_.Get(),
+                MediaSnapshot{},
+                nullptr,
+                nullptr,
                 0,
                 false,
                 false,
@@ -1477,7 +1495,7 @@ void WidgetManagerWindow::DrawActiveWidgetsPage(
                 dwriteFactory_,
                 D2D1::RectF(cRect.left + 14.0f, cRect.top + 14.0f, cRect.left + 132.0f, cRect.bottom - 14.0f),
                 item,
-                GetPreviewImageBitmap(rt_.Get(), item.imagePath),
+                nullptr,
                 false,
                 false,
                 false
@@ -1493,13 +1511,12 @@ void WidgetManagerWindow::DrawActiveWidgetsPage(
                 false
             );
         } else if (item.kind == WidgetKind::App) {
-            auto appIcon = AppWidget::LoadIconBitmap(rt, item);
             AppWidget::DrawAppCard(
                 rt,
                 dwriteFactory_,
                 D2D1::RectF(cRect.left + 28.0f, cRect.top + 18.0f, cRect.left + 126.0f, cRect.bottom - 18.0f),
                 item,
-                appIcon.Get(),
+                nullptr,
                 false,
                 false,
                 false
@@ -2256,7 +2273,8 @@ LRESULT WidgetManagerWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
     }
 
     case WM_TIMER:
-        if (wParam == kPreviewTimerId && IsVisible()) {
+        if (wParam == kPreviewTimerId && IsVisible() &&
+            (page_ == Page::Home || page_ == Page::EditWidget)) {
             Render();
         }
         return 0;

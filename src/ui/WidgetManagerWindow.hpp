@@ -141,7 +141,7 @@ private:
 
     void DrawSidebar(ID2D1HwndRenderTarget* rt, float w, float h, std::size_t activeCount);
     void DrawHomePage(ID2D1HwndRenderTarget* rt, float x0, float w, float h, const ClockTimeSnapshot& time, const MediaSnapshot& media);
-    void DrawActiveWidgetsPage(ID2D1HwndRenderTarget* rt, float x0, float w, float h, const std::vector<ClockConfig>& widgets, const ClockTimeSnapshot& time, const MediaSnapshot& media);
+    void DrawActiveWidgetsPage(ID2D1HwndRenderTarget* rt, float x0, float w, float h, const std::vector<ClockConfig>& widgets, const ClockTimeSnapshot& time);
     void DrawEditWidgetPage(ID2D1HwndRenderTarget* rt, float x0, float w, float h, const ClockConfig& selected, const ClockTimeSnapshot& time, const MediaSnapshot& media);
     void DrawSettingsPage(ID2D1HwndRenderTarget* rt, float x0, float w, float h, std::size_t activeCount);
     void SyncPreviewArtBitmap(ID2D1RenderTarget* rt, const MediaSnapshot& meta);
