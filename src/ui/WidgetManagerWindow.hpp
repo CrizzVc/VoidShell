@@ -101,6 +101,7 @@ private:
         AddWithStyle,
         AddMusicWidget,
         AddImageWidget,
+        AddVolumeWidget,
         AddCalendarWidget,
         PickAppShortcut,
         PickAppIcon,

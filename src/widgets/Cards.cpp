@@ -1,6 +1,8 @@
 #include "widgets/Cards.hpp"
 #include <wrl/client.h>
 #include <wincodec.h>
+#include <mmdeviceapi.h>
+#include <endpointvolume.h>
 #include <pdh.h>
 #include <pdhmsg.h>
 #include <winrt/Windows.Networking.Connectivity.h>
@@ -425,9 +427,103 @@ bool EditCity(HWND owner,std::wstring& city) {
         reinterpret_cast<LPARAM>(&city))==IDOK;
 }
 
+VolumeState SystemVolume(VolumeAction action, float value) {
+    struct Apartment {
+        HRESULT result = CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
+        ~Apartment() { if (SUCCEEDED(result)) CoUninitialize(); }
+    } apartment;
+    ComPtr<IMMDeviceEnumerator> devices;
+    ComPtr<IMMDevice> output;
+    ComPtr<IAudioEndpointVolume> volume;
+    float level{};
+    BOOL muted{};
+    if (FAILED(CoCreateInstance(__uuidof(MMDeviceEnumerator),nullptr,CLSCTX_ALL,IID_PPV_ARGS(&devices))) ||
+        FAILED(devices->GetDefaultAudioEndpoint(eRender,eMultimedia,&output)) ||
+        FAILED(output->Activate(__uuidof(IAudioEndpointVolume),CLSCTX_ALL,nullptr,
+            reinterpret_cast<void**>(volume.GetAddressOf()))) ||
+        FAILED(volume->GetMasterVolumeLevelScalar(&level)) || FAILED(volume->GetMute(&muted)))
+        return {-1,true};
+    if (action==VolumeAction::Mute) {
+        if (SUCCEEDED(volume->SetMute(!muted,nullptr))) muted=!muted;
+    } else if (action!=VolumeAction::Read) {
+        float next=std::clamp(action==VolumeAction::Step ? level+value : value,0.f,1.f);
+        if (SUCCEEDED(volume->SetMasterVolumeLevelScalar(next,nullptr))) {
+            level=next;
+            if (muted && next>0 && SUCCEEDED(volume->SetMute(FALSE,nullptr))) muted=FALSE;
+        }
+    }
+    return {level,muted!=FALSE};
+}
+
+static void DrawVolumeBar(Canvas& c,const ClockConfig& cfg,HWND window) {
+    auto rt=c.rt;
+    auto brush=c.ink.Get();
+    bool vertical=cfg.gridCols==1;
+    float s=std::min(c.w,c.h);
+    float radius=s*.30f;
+    auto rect=RectF(c.x,c.y,c.x+c.w,c.y+c.h);
+    auto bar=RoundedRect(rect,radius,radius);
+    auto state=SystemVolume();
+    float level=state.muted ? 0.f : state.level;
+    bool light=((cfg.accentRgb>>16)*.299f+((cfg.accentRgb>>8)&255)*.587f+(cfg.accentRgb&255)*.114f)>155;
+    auto fg=ColorF(light?0x242428u:0xF6F6F7u);
+    auto bg=ColorF(cfg.accentRgb);
+    if (cfg.showBackground) {
+        if (cfg.blurArtBackground && window) wallpaper(rt,window,bar);
+        brush->SetColor(ColorF(cfg.accentRgb,cfg.opacity*(cfg.blurArtBackground?.62f:1.f)));
+        rt->FillRoundedRectangle(bar,brush);
+    }
+    float x=c.x+(vertical?c.w*.5f:s*.50f);
+    float y=c.y+c.h-(vertical?s*.50f:c.h*.5f);
+    auto speaker=[&](D2D1_COLOR_F color) {
+        brush->SetColor(color);
+        auto p=[&](float a,float b){return Point2F(x+a*s,y+b*s);};
+        auto line=[&](float a,float b,float d,float e){rt->DrawLine(p(a,b),p(d,e),brush,s*.025f);};
+        rt->FillRoundedRectangle(RoundedRect(RectF(x-s*.23f,y-s*.063f,x-s*.13f,y+s*.063f),s*.018f,s*.018f),brush);
+        ComPtr<ID2D1Factory> factory;
+        rt->GetFactory(&factory);
+        ComPtr<ID2D1PathGeometry> cone;
+        ComPtr<ID2D1GeometrySink> sink;
+        if (SUCCEEDED(factory->CreatePathGeometry(&cone)) && SUCCEEDED(cone->Open(&sink))) {
+            sink->BeginFigure(p(-.16f,-.06f),D2D1_FIGURE_BEGIN_FILLED);
+            sink->AddLine(p(-.055f,-.15f));
+            sink->AddLine(p(-.055f,.15f));
+            sink->AddLine(p(-.16f,.06f));
+            sink->EndFigure(D2D1_FIGURE_END_CLOSED);
+            if (SUCCEEDED(sink->Close())) rt->FillGeometry(cone.Get(),brush);
+        }
+        if (level<=0) {
+            line(.04f,-.07f,.18f,.07f);
+            line(.04f,.07f,.18f,-.07f);
+        } else {
+            for (int i=0;i<3 && i<level*3;++i) {
+                float r=.10f+.076f*i;
+                auto wave=[&](float t){return p(-.025f+r*std::cos(t),r*std::sin(t));};
+                for(int k=-8;k<8;++k) rt->DrawLine(wave(.09f*k),wave(.09f*(k+1)),brush,s*.023f);
+            }
+        }
+    };
+    speaker(fg);
+    if (level>0) {
+        auto fill=rect;
+        if (vertical) fill.top=rect.bottom-level*c.h;
+        else fill.right=rect.left+level*c.w;
+        rt->PushAxisAlignedClip(fill,D2D1_ANTIALIAS_MODE_ALIASED);
+        brush->SetColor(fg);
+        rt->FillRoundedRectangle(bar,brush);
+        speaker(bg);
+        rt->PopAxisAlignedClip();
+    }
+    if (cfg.showBorder) {
+        brush->SetColor(fg);
+        rt->DrawRoundedRectangle(bar,brush,1);
+    }
+}
+
 void DrawPanel(ID2D1RenderTarget* rt,IDWriteFactory* dw,D2D1_RECT_F b,const ClockConfig& cfg,HWND window) {
     Canvas c(rt,dw,b);
     if (!c.ink || c.w<6 || c.h<6) return;
+    if (cfg.style==ClockStyle::Volume) return DrawVolumeBar(c,cfg,window);
     c.base(cfg.accentRgb,cfg.opacity,cfg.blurArtBackground?window:nullptr,cfg.showBorder,cfg.showBackground);
     auto brush=c.ink.Get();
     float s=std::min(c.h,c.w*.5f);

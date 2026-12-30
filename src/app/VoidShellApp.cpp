@@ -560,6 +560,10 @@ std::uint32_t VoidShellApp::AddNewWidget(WidgetKind kind, ClockStyle initialStyl
                 cfg.indicators = kSystemIndicators;
             }
             cfg.gridRows = 2;
+            if (initialStyle == ClockStyle::Volume) {
+                cfg.gridCols = 1;
+                cfg.accentRgb = 0x202023;
+            }
         } else if (initialStyle == ClockStyle::SplitXL) {
             cfg.gridCols = 3;
             cfg.gridRows = 1;

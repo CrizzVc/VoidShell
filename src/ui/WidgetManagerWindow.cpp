@@ -203,6 +203,10 @@ constexpr SizePreset kCalendarSizePresets[] = {
 };
 
 std::span<const SizePreset> SizeOptions(const ClockConfig& cfg) {
+    static constexpr SizePreset volumeSizes[] = {
+        {1,2,L"1×2"}, {1,3,L"1×3"}, {2,1,L"2×1"}, {3,1,L"3×1"}
+    };
+    if (cfg.kind == WidgetKind::Clock && cfg.style == ClockStyle::Volume) return volumeSizes;
     if (cfg.kind == WidgetKind::Calendar) return kCalendarSizePresets;
     if (cfg.kind == WidgetKind::Music) return kMusicSizePresets;
     if (cfg.style == ClockStyle::SplitXL) return kClockXlSizePresets;
@@ -1311,9 +1315,10 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
         homeClockStyle_ = static_cast<ClockStyle>(std::clamp(hit->value, 0, 7));
         Render();
         break;
+    case HitKind::AddVolumeWidget:
     case HitKind::AddWithStyle:
         if (callbacks_.onAddWidget) {
-            const std::uint32_t newId = callbacks_.onAddWidget(WidgetKind::Clock, static_cast<ClockStyle>(hit->value), MusicStyle::ClassicDark);
+            const std::uint32_t newId = callbacks_.onAddWidget(WidgetKind::Clock, hit->kind == HitKind::AddVolumeWidget ? ClockStyle::Volume : static_cast<ClockStyle>(hit->value), MusicStyle::ClassicDark);
             if (newId != 0) {
                 selectedId_ = newId;
                 SetPage(Page::EditWidget);
@@ -2507,7 +2512,17 @@ void WidgetManagerWindow::DrawHomePage(
         AppWidget::DrawAppCard(rt, dwriteFactory_, tr, cfg, nullptr, false, false, false);
     });
 
-    const float colBottom = std::max(ctaY + 36.0f, compactStartY + 2.0f * compactRowH + rowGap);
+    drawSideWidgetCard(2, L"Volumen", L"1×2, 1×3, 2×1 y 3×1", HitKind::AddVolumeWidget, [&](D2D1_RECT_F tr) {
+        ClockConfig cfg{};
+        cfg.style = ClockStyle::Volume;
+        cfg.gridCols = 1;
+        cfg.accentRgb = 0x202023;
+        cfg.showBorder = false;
+        tr.left += 16;
+        tr.right -= 16;
+        DrawPanel(rt,dwriteFactory_,tr,cfg,nullptr);
+    });
+    const float colBottom = std::max(ctaY + 36.0f, compactStartY + 3.0f * compactRowH + 2*rowGap);
     const float totalHeight = (colBottom + scrollY_) + 24.0f;
     maxScrollY_ = std::max(0.0f, totalHeight - h);
     scrollY_ = std::clamp(scrollY_, 0.0f, maxScrollY_);
@@ -3036,6 +3051,10 @@ void WidgetManagerWindow::DrawEditWidgetPage(
             hitRegions_.push_back({ sRect, HitKind::MusicStyleOption, selected.id, i });
         }
         y += styleCardH + 20.0f;
+    } else if (hasAccent && selected.style == ClockStyle::Volume) {
+        DrawTextStr(rt, L"Arrastra la barra o usa la rueda para ajustar el volumen.", backFmt.Get(), D2D1::RectF(left,y,right,y+24),textMain.Get());
+        DrawTextStr(rt, L"Pulsa el altavoz para silenciar o arrástralo para mover el widget.", backFmt.Get(), D2D1::RectF(left,y+26,right,y+50),textSub.Get());
+        y += 66;
     } else if (isCalendar) {
         DrawTextStr(rt, L"Usa las flechas del widget para cambiar el mes.", backFmt.Get(), D2D1::RectF(left, y, right, y + 24.0f), textSub.Get());
         y += 30.0f;
@@ -3275,7 +3294,7 @@ void WidgetManagerWindow::DrawEditWidgetPage(
             const float secondRowW = (halfW - tgGap) / 2.0f;
             for (int i = 0; i < 5; ++i) {
                 if (selected.style >= ClockStyle::Dial &&
-                    ((i == 0 && selected.style == ClockStyle::Dial) ||
+                    ((i == 0 && (selected.style == ClockStyle::Dial || selected.style == ClockStyle::Volume)) ||
                      (i == 1 && selected.style != ClockStyle::Dial))) continue;
                 const bool firstRow = i < 3;
                 const float tgW = (i == 0 && selected.style == ClockStyle::Batteries)

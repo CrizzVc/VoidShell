@@ -1,6 +1,7 @@
 #include "widgets/ClockWidget.hpp"
 #include "widgets/Cards.hpp"
 
+#include <windowsx.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -137,6 +138,37 @@ void DrawArc(
 
 ClockWidget::ClockWidget(ID2D1Factory* d2dFactory, IDWriteFactory* dwriteFactory, ClockConfig config)
     : LayeredWidget(d2dFactory, dwriteFactory), config_(std::move(config)) {
+    SetCustomMessageHandler([this,adjusting=false](HWND h,UINT msg,WPARAM wp,LPARAM lp,LRESULT& result) mutable {
+        if (msg==WM_CAPTURECHANGED || msg==WM_CANCELMODE) adjusting=false;
+        if (config_.style!=ClockStyle::Volume) return false;
+        result=0;
+        if (msg==WM_MOUSEWHEEL) {
+            SystemVolume(VolumeAction::Step,.02f*GET_WHEEL_DELTA_WPARAM(wp)/WHEEL_DELTA);
+            Render();
+            return true;
+        }
+        bool vertical=config_.gridCols==1;
+        float distance=vertical ? float(height()-GET_Y_LPARAM(lp)) : float(GET_X_LPARAM(lp));
+        if (msg==WM_LBUTTONDOWN) {
+            float size=float(std::min(width(),height()));
+            float cross=vertical ? float(GET_X_LPARAM(lp)) : float(GET_Y_LPARAM(lp));
+            if ((wp & MK_SHIFT) || (std::abs(distance-size*.5f)<size*.29f &&
+                std::abs(cross-size*.5f)<size*.29f)) return false;
+            adjusting=true;
+            SetCapture(h);
+        }
+        if (!adjusting) return false;
+        if (msg==WM_LBUTTONUP) {
+            adjusting=false;
+            ReleaseCapture();
+            return true;
+        }
+        if (msg!=WM_MOUSEMOVE && msg!=WM_LBUTTONDOWN) return false;
+        float length=float(vertical?height():width());
+        SystemVolume(VolumeAction::Set,(distance-2)/std::max(1.f,length-4));
+        Render();
+        return true;
+    });
     timeSnapshot_ = CaptureLocalTime(config_.use24Hour);
 }
 
@@ -592,6 +624,10 @@ void ClockWidget::OnRender(ID2D1DCRenderTarget* rt, float width, float height) {
 
 void ClockWidget::OnClick(POINT /*clientPt*/) {
     if (config_.style >= ClockStyle::Dial) {
+        if (config_.style == ClockStyle::Volume) {
+            SystemVolume(VolumeAction::Mute);
+            Render();
+        }
         if (config_.style == ClockStyle::Weather && EditCity(hwnd(), config_.city)) {
             NotifyConfigChanged();
             Render();
@@ -620,6 +656,7 @@ void ClockWidget::OnContextMenu(POINT screenPt) {
     ::AppendMenuW(menu, MF_STRING, kCmdEditInManager, L"Editar en gestor de widgets...");
     ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
+    if (config_.style != ClockStyle::Volume) {
     HMENU styleMenu = ::CreatePopupMenu();
     ::AppendMenuW(styleMenu, MF_STRING | (config_.style == ClockStyle::Minimal ? MF_CHECKED : 0), kCmdStyleMinimal, L"Minimal");
     ::AppendMenuW(styleMenu, MF_STRING | (config_.style == ClockStyle::Analog ? MF_CHECKED : 0), kCmdStyleAnalog, L"Analógico");
@@ -628,6 +665,7 @@ void ClockWidget::OnContextMenu(POINT screenPt) {
     ::AppendMenuW(styleMenu, MF_STRING | (config_.style == ClockStyle::SplitXL ? MF_CHECKED : 0), kCmdStyleSplitXL, L"Split XL");
     ::AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(styleMenu), L"Estilo de diseño");
 
+    }
     if (config_.style < ClockStyle::Dial)
         ::AppendMenuW(menu, MF_STRING | (config_.use24Hour ? MF_CHECKED : 0), kCmdToggleFormat, L"Formato 24 horas");
     if (config_.style <= ClockStyle::Dial) ::AppendMenuW(

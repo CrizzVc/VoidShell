@@ -38,7 +38,7 @@ enum class ClockStyle : int {
     Analog = 1,
     Split = 2,
     Neon = 3,
-    SplitXL = 4, Dial, Batteries, Weather
+    SplitXL = 4, Dial, Batteries, Weather, Volume
 };
 
 enum class MusicStyle : int {
@@ -86,6 +86,7 @@ inline constexpr const wchar_t* ClockStyleName(ClockStyle style) noexcept {
     switch (style) {
     case ClockStyle::Dial: return L"Esfera";
     case ClockStyle::Batteries: return L"Sistema";
+    case ClockStyle::Volume: return L"Volumen";
     case ClockStyle::Weather: return L"Clima";
     case ClockStyle::Minimal: return L"Minimal";
     case ClockStyle::Analog:  return L"Analógico";
@@ -100,6 +101,7 @@ inline constexpr const wchar_t* ClockStyleId(ClockStyle style) noexcept {
     switch (style) {
     case ClockStyle::Dial: return L"Dial";
     case ClockStyle::Batteries: return L"Batteries";
+    case ClockStyle::Volume: return L"Volume";
     case ClockStyle::Weather: return L"Weather";
     case ClockStyle::Minimal: return L"minimal";
     case ClockStyle::Analog:  return L"analog";
@@ -113,6 +115,7 @@ inline constexpr const wchar_t* ClockStyleId(ClockStyle style) noexcept {
 inline ClockStyle ParseClockStyle(const std::wstring& value) noexcept {
     if (value == L"Dial") return ClockStyle::Dial;
     if (value == L"Batteries") return ClockStyle::Batteries;
+    if (value == L"Volume") return ClockStyle::Volume;
     if (value == L"Weather") return ClockStyle::Weather;
     if (value == L"analog") return ClockStyle::Analog;
     if (value == L"split")  return ClockStyle::Split;
