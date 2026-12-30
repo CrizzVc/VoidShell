@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "core/MediaMonitor.hpp"
+#include "core/DesktopStore.hpp"
 #include "widgets/ClockConfig.hpp"
 #include "widgets/ClockWidget.hpp"
 #include "widgets/CalendarWidget.hpp"
@@ -35,6 +36,7 @@ public:
     enum class Page {
         Home,
         ActiveWidgets,
+        Desktops,
         EditWidget,
         Settings
     };
@@ -47,6 +49,12 @@ public:
         std::function<void(const ClockConfig& updated, bool sizeChanged)> onUpdateWidget;
         std::function<void(std::uint32_t id)> onRemoveWidget;
         std::function<void()> onRemoveAllWidgets;
+        std::function<std::vector<DesktopDesign>()> getDesktopDesigns;
+        std::function<bool(const std::wstring& name, std::wstring& error)> onSaveDesktop;
+        std::function<bool(const std::wstring& name, std::wstring& error)> onApplyDesktop;
+        std::function<bool(const std::wstring& name, const std::wstring& archivePath, std::wstring& error)> onExportDesktop;
+        std::function<bool(const std::wstring& archivePath, std::wstring& error)> onImportDesktop;
+        std::function<bool(const std::wstring& name, std::wstring& error)> onDeleteDesktop;
         std::function<void(std::uint32_t id, ClockSnapPreset preset)> onSnapWidget;
         std::function<void()> onResolveCollisions;
         std::function<void()> onOpenConfigFolder;
@@ -77,6 +85,7 @@ private:
         None,
         NavHome,
         NavActiveWidgets,
+        NavDesktops,
         NavSettings,
         GoActiveWidgets,
         GoHome,
@@ -121,6 +130,11 @@ private:
         RemoveSelected,
         ResolveCollisions,
         RemoveAllWidgets,
+        SaveDesktop,
+        ImportDesktop,
+        ApplyDesktop,
+        ExportDesktop,
+        DeleteDesktop,
         OpenConfigFolder,
         ExitApp
     };
@@ -130,6 +144,7 @@ private:
         HitKind kind = HitKind::None;
         std::uint32_t id = 0;
         int value = 0;
+        std::wstring text;
     };
 
     static LRESULT CALLBACK StaticWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -141,7 +156,8 @@ private:
 
     void DrawSidebar(ID2D1HwndRenderTarget* rt, float w, float h, std::size_t activeCount);
     void DrawHomePage(ID2D1HwndRenderTarget* rt, float x0, float w, float h, const ClockTimeSnapshot& time, const MediaSnapshot& media);
-    void DrawActiveWidgetsPage(ID2D1HwndRenderTarget* rt, float x0, float w, float h, const std::vector<ClockConfig>& widgets, const ClockTimeSnapshot& time, const MediaSnapshot& media);
+    void DrawActiveWidgetsPage(ID2D1HwndRenderTarget* rt, float x0, float w, float h, const std::vector<ClockConfig>& widgets, const ClockTimeSnapshot& time);
+    void DrawDesktopsPage(ID2D1HwndRenderTarget* rt, float x0, float w, float h);
     void DrawEditWidgetPage(ID2D1HwndRenderTarget* rt, float x0, float w, float h, const ClockConfig& selected, const ClockTimeSnapshot& time, const MediaSnapshot& media);
     void DrawSettingsPage(ID2D1HwndRenderTarget* rt, float x0, float w, float h, std::size_t activeCount);
     void SyncPreviewArtBitmap(ID2D1RenderTarget* rt, const MediaSnapshot& meta);

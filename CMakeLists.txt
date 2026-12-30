@@ -9,11 +9,13 @@ add_executable(VoidShell WIN32
     src/main.cpp
     src/app/VoidShellApp.cpp
     src/core/ConfigStore.cpp
+    src/core/DesktopStore.cpp
     src/core/DesktopHost.cpp
     src/core/IconGridManager.cpp
     src/core/MediaMonitor.cpp
     src/core/WinEventWatcher.cpp
     src/ui/LayeredWidget.cpp
+    src/ui/ColorPickerDialog.cpp
     src/ui/TrayIcon.cpp
     src/ui/WidgetManagerWindow.cpp
     src/widgets/AppWidget.cpp

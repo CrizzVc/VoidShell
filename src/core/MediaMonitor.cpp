@@ -11,6 +11,7 @@
 #pragma warning(pop)
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -127,6 +128,72 @@ bool DecodeImageBytesToBgra(
     outW = static_cast<int>(dstW);
     outH = static_cast<int>(dstH);
     return true;
+}
+
+void ExtractDominantColor(
+    const std::vector<std::uint8_t>& bgra,
+    int width,
+    int height,
+    std::uint8_t& red,
+    std::uint8_t& green,
+    std::uint8_t& blue
+) {
+    red = 18;
+    green = 18;
+    blue = 20;
+    if (width <= 0 || height <= 0 || bgra.size() < static_cast<std::size_t>(width) * height * 4) {
+        return;
+    }
+
+    constexpr int kBucketCount = 16;
+    struct Bucket {
+        std::uint64_t weight = 0;
+        std::uint64_t red = 0;
+        std::uint64_t green = 0;
+        std::uint64_t blue = 0;
+    };
+    std::array<Bucket, kBucketCount * kBucketCount * kBucketCount> buckets{};
+
+    for (int y = 0; y < height; y += 2) {
+        for (int x = 0; x < width; x += 2) {
+            const std::size_t i = (static_cast<std::size_t>(y) * width + x) * 4;
+            const int b = bgra[i + 0];
+            const int g = bgra[i + 1];
+            const int r = bgra[i + 2];
+            const int maxChannel = std::max({ r, g, b });
+            const int minChannel = std::min({ r, g, b });
+            const int saturation = maxChannel - minChannel;
+            if (maxChannel < 18 || minChannel > 244) {
+                continue;
+            }
+
+            const int rb = r / 32;
+            const int gb = g / 32;
+            const int bb = b / 32;
+            const std::size_t bucket = (rb * kBucketCount + gb) * kBucketCount + bb;
+            const std::uint64_t weight = 1 + static_cast<std::uint64_t>(saturation);
+            buckets[bucket].weight += weight;
+            buckets[bucket].red += static_cast<std::uint64_t>(r) * weight;
+            buckets[bucket].green += static_cast<std::uint64_t>(g) * weight;
+            buckets[bucket].blue += static_cast<std::uint64_t>(b) * weight;
+        }
+    }
+
+    std::size_t best = 0;
+    std::uint64_t bestWeight = 0;
+    for (std::size_t i = 0; i < buckets.size(); ++i) {
+        if (buckets[i].weight > bestWeight) {
+            bestWeight = buckets[i].weight;
+            best = i;
+        }
+    }
+    if (bestWeight == 0) {
+        return;
+    }
+
+    red = static_cast<std::uint8_t>(std::clamp<std::uint64_t>(buckets[best].red / buckets[best].weight, 0, 255));
+    green = static_cast<std::uint8_t>(std::clamp<std::uint64_t>(buckets[best].green / buckets[best].weight, 0, 255));
+    blue = static_cast<std::uint8_t>(std::clamp<std::uint64_t>(buckets[best].blue / buckets[best].weight, 0, 255));
 }
 
 // Fast 3-pass separable box blur on a tiny 64x64 copy (converges to smooth Gaussian blur, 0% runtime cost).
@@ -315,6 +382,9 @@ MediaSnapshot MediaMonitor::GetMetadataSnapshot() const {
     copy.artVersion = snapshot_.artVersion;
     copy.artWidth = snapshot_.artWidth;
     copy.artHeight = snapshot_.artHeight;
+    copy.artDominantRed = snapshot_.artDominantRed;
+    copy.artDominantGreen = snapshot_.artDominantGreen;
+    copy.artDominantBlue = snapshot_.artDominantBlue;
     copy.blurredWidth = snapshot_.blurredWidth;
     copy.blurredHeight = snapshot_.blurredHeight;
     return copy;
@@ -356,6 +426,9 @@ void MediaMonitor::WorkerLoop() {
     std::uint64_t currentArtVersion = 0;
     int cachedArtW = 0;
     int cachedArtH = 0;
+    std::uint8_t cachedDominantRed = 18;
+    std::uint8_t cachedDominantGreen = 18;
+    std::uint8_t cachedDominantBlue = 20;
     std::vector<std::uint8_t> cachedArtBgra;
     int cachedBlurW = 0;
     int cachedBlurH = 0;
@@ -451,6 +524,12 @@ void MediaMonitor::WorkerLoop() {
                                 cachedArtBgra.clear();
                                 cachedArtW = 0;
                                 cachedArtH = 0;
+                                cachedDominantRed = 18;
+                                cachedDominantGreen = 18;
+                                cachedDominantBlue = 20;
+                                cachedDominantRed = 18;
+                                cachedDominantGreen = 18;
+                                cachedDominantBlue = 20;
                                 cachedBlurBgra.clear();
                                 cachedBlurW = 0;
                                 cachedBlurH = 0;
@@ -466,6 +545,8 @@ void MediaMonitor::WorkerLoop() {
                                     cachedArtW = w;
                                     cachedArtH = h;
                                     cachedArtBgra = std::move(decoded);
+                                    ExtractDominantColor(cachedArtBgra, cachedArtW, cachedArtH,
+                                        cachedDominantRed, cachedDominantGreen, cachedDominantBlue);
                                     BuildBlurredThumbnail(cachedArtBgra, cachedArtW, cachedArtH, cachedBlurW, cachedBlurH, cachedBlurBgra);
                                     currentArtVersion = nextArtVersion++;
                                 }
@@ -479,6 +560,9 @@ void MediaMonitor::WorkerLoop() {
                 next.artVersion = currentArtVersion;
                 next.artWidth = cachedArtW;
                 next.artHeight = cachedArtH;
+                next.artDominantRed = cachedDominantRed;
+                next.artDominantGreen = cachedDominantGreen;
+                next.artDominantBlue = cachedDominantBlue;
                 next.blurredWidth = cachedBlurW;
                 next.blurredHeight = cachedBlurH;
             } else {

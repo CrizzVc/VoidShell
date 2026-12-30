@@ -5,9 +5,12 @@
 #include <commdlg.h>
 #include <windowsx.h>
 
+#include "ui/ColorPickerDialog.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cwctype>
 #include <string>
 
 namespace voidshell {
@@ -70,11 +73,20 @@ constexpr SizePreset kClockSizePresets[] = {
     { 4, 2, L"4×2" }
 };
 
+constexpr SizePreset kClockXlSizePresets[] = {
+    { 3, 1, L"3×1" },
+    { 2, 2, L"2×2" },
+    { 3, 2, L"3×2" },
+    { 4, 2, L"4×2" },
+    { 6, 2, L"6×2" }
+};
+
 constexpr SizePreset kMusicSizePresets[] = {
     { 5, 1, L"5×1" },
     { 3, 2, L"3×2" },
     { 4, 2, L"4×2" },
-    { 5, 2, L"5×2" }
+    { 5, 2, L"5×2" },
+    { 6, 2, L"6×2" }
 };
 
 constexpr SizePreset kCalendarSizePresets[] = {
@@ -101,6 +113,166 @@ constexpr const wchar_t* kStyleDescriptions[] = {
     L"Anillo circular de segundos luminoso",
     L"Hora grande sin segundos; fuente y tarjeta personalizables"
 };
+
+struct DesktopNamePrompt {
+    HWND hwnd = nullptr;
+    HWND edit = nullptr;
+    bool done = false;
+    bool accepted = false;
+    std::wstring name;
+};
+
+LRESULT CALLBACK DesktopNamePromptProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    auto* prompt = reinterpret_cast<DesktopNamePrompt*>(::GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    if (msg == WM_NCCREATE) {
+        const auto* create = reinterpret_cast<CREATESTRUCTW*>(lParam);
+        prompt = static_cast<DesktopNamePrompt*>(create->lpCreateParams);
+        prompt->hwnd = hwnd;
+        ::SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(prompt));
+    }
+
+    if (prompt == nullptr) {
+        return ::DefWindowProcW(hwnd, msg, wParam, lParam);
+    }
+    if (msg == WM_CREATE) {
+        ::CreateWindowExW(0, L"STATIC", L"Nombre del diseño:", WS_CHILD | WS_VISIBLE,
+            18, 16, 300, 22, hwnd, nullptr, nullptr, nullptr);
+        prompt->edit = ::CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"Mi escritorio",
+            WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL, 18, 42, 300, 26,
+            hwnd, reinterpret_cast<HMENU>(100), nullptr, nullptr);
+        ::CreateWindowExW(0, L"BUTTON", L"Guardar", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_DEFPUSHBUTTON,
+            144, 82, 82, 28, hwnd, reinterpret_cast<HMENU>(IDOK), nullptr, nullptr);
+        ::CreateWindowExW(0, L"BUTTON", L"Cancelar", WS_CHILD | WS_VISIBLE | WS_TABSTOP,
+            236, 82, 82, 28, hwnd, reinterpret_cast<HMENU>(IDCANCEL), nullptr, nullptr);
+        ::SendMessageW(prompt->edit, EM_SETSEL, 0, -1);
+        ::SetFocus(prompt->edit);
+        return 0;
+    }
+    if (msg == WM_COMMAND && (LOWORD(wParam) == IDOK || LOWORD(wParam) == IDCANCEL)) {
+        if (LOWORD(wParam) == IDOK) {
+            const int length = ::GetWindowTextLengthW(prompt->edit);
+            prompt->name.resize(static_cast<std::size_t>(std::max(0, length)) + 1);
+            if (length > 0) {
+                ::GetWindowTextW(prompt->edit, prompt->name.data(), length + 1);
+            }
+            prompt->name.resize(static_cast<std::size_t>(std::max(0, length)));
+            while (!prompt->name.empty() && std::iswspace(prompt->name.front())) prompt->name.erase(prompt->name.begin());
+            while (!prompt->name.empty() && std::iswspace(prompt->name.back())) prompt->name.pop_back();
+            if (prompt->name.empty()) {
+                ::MessageBoxW(hwnd, L"Escribe un nombre para el diseño.", L"VoidShell", MB_ICONINFORMATION | MB_OK);
+                return 0;
+            }
+            prompt->accepted = true;
+        }
+        prompt->done = true;
+        ::DestroyWindow(hwnd);
+        return 0;
+    }
+    if (msg == WM_CLOSE) {
+        prompt->done = true;
+        ::DestroyWindow(hwnd);
+        return 0;
+    }
+    if (msg == WM_DESTROY) {
+        prompt->done = true;
+        return 0;
+    }
+    return ::DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+bool PromptDesktopName(HWND owner, std::wstring& name) {
+    static const wchar_t className[] = L"VoidShell_DesktopNamePrompt";
+    static bool registered = false;
+    if (!registered) {
+        WNDCLASSEXW wc{};
+        wc.cbSize = sizeof(wc);
+        wc.lpfnWndProc = DesktopNamePromptProc;
+        wc.hInstance = ::GetModuleHandleW(nullptr);
+        wc.hCursor = ::LoadCursorW(nullptr, IDC_ARROW);
+        wc.hbrBackground = reinterpret_cast<HBRUSH>(COLOR_WINDOW + 1);
+        wc.lpszClassName = className;
+        registered = ::RegisterClassExW(&wc) != 0 || ::GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
+    }
+    if (!registered) {
+        return false;
+    }
+
+    DesktopNamePrompt prompt{};
+    const DWORD style = WS_CAPTION | WS_SYSMENU | WS_POPUP;
+    RECT rect{ 0, 0, 340, 150 };
+    ::AdjustWindowRectEx(&rect, style, FALSE, WS_EX_DLGMODALFRAME);
+    HWND hwnd = ::CreateWindowExW(WS_EX_DLGMODALFRAME, className, L"Guardar diseño",
+        style, CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left, rect.bottom - rect.top,
+        owner, nullptr, ::GetModuleHandleW(nullptr), &prompt);
+    if (hwnd == nullptr) {
+        return false;
+    }
+    if (owner != nullptr) {
+        ::EnableWindow(owner, FALSE);
+    }
+    ::ShowWindow(hwnd, SW_SHOW);
+    ::UpdateWindow(hwnd);
+    MSG msg{};
+    while (!prompt.done) {
+        const BOOL result = ::GetMessageW(&msg, nullptr, 0, 0);
+        if (result <= 0) {
+            prompt.done = true;
+            break;
+        }
+        if (!::IsDialogMessageW(hwnd, &msg)) {
+            ::TranslateMessage(&msg);
+            ::DispatchMessageW(&msg);
+        }
+    }
+    if (::IsWindow(hwnd)) {
+        ::DestroyWindow(hwnd);
+    }
+    if (owner != nullptr) {
+        ::EnableWindow(owner, TRUE);
+        ::SetForegroundWindow(owner);
+    }
+    if (prompt.accepted) {
+        name = std::move(prompt.name);
+    }
+    return prompt.accepted;
+}
+
+bool PickDesktopArchiveToExport(HWND owner, const std::wstring& name, std::wstring& path) {
+    std::vector<wchar_t> filename(32768, L'\0');
+    const std::wstring initial = name + L".rar";
+    std::copy(initial.begin(), initial.end(), filename.begin());
+    OPENFILENAMEW dialog{};
+    dialog.lStructSize = sizeof(dialog);
+    dialog.hwndOwner = owner;
+    dialog.lpstrFilter = L"Archivo RAR (*.rar)\0*.rar\0\0";
+    dialog.lpstrFile = filename.data();
+    dialog.nMaxFile = static_cast<DWORD>(filename.size());
+    dialog.lpstrDefExt = L"rar";
+    dialog.lpstrTitle = L"Exportar diseño";
+    dialog.Flags = OFN_PATHMUSTEXIST | OFN_OVERWRITEPROMPT | OFN_NOCHANGEDIR;
+    if (!::GetSaveFileNameW(&dialog)) {
+        return false;
+    }
+    path = filename.data();
+    return true;
+}
+
+bool PickDesktopArchiveToImport(HWND owner, std::wstring& path) {
+    std::vector<wchar_t> filename(32768, L'\0');
+    OPENFILENAMEW dialog{};
+    dialog.lStructSize = sizeof(dialog);
+    dialog.hwndOwner = owner;
+    dialog.lpstrFilter = L"Archivo RAR (*.rar)\0*.rar\0Todos los archivos (*.*)\0*.*\0\0";
+    dialog.lpstrFile = filename.data();
+    dialog.nMaxFile = static_cast<DWORD>(filename.size());
+    dialog.lpstrTitle = L"Importar diseño";
+    dialog.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+    if (!::GetOpenFileNameW(&dialog)) {
+        return false;
+    }
+    path = filename.data();
+    return true;
+}
 
 } // namespace
 
@@ -175,6 +347,14 @@ void WidgetManagerWindow::SetPage(Page page) {
         hoveredValue_ = 0;
         draggingOpacity_ = false;
         draggingSlider_ = HitKind::None;
+
+        if (hwnd_ != nullptr && IsVisible()) {
+            if (page_ == Page::Home || page_ == Page::EditWidget) {
+                ::SetTimer(hwnd_, kPreviewTimerId, 1000, nullptr);
+            } else {
+                ::KillTimer(hwnd_, kPreviewTimerId);
+            }
+        }
     }
 }
 
@@ -191,7 +371,11 @@ void WidgetManagerWindow::Show(std::uint32_t selectWidgetId) {
     Refresh(selectedId_);
     ::ShowWindow(hwnd_, SW_SHOW);
     ::SetForegroundWindow(hwnd_);
-    ::SetTimer(hwnd_, kPreviewTimerId, 1000, nullptr);
+    if (page_ == Page::Home || page_ == Page::EditWidget) {
+        ::SetTimer(hwnd_, kPreviewTimerId, 1000, nullptr);
+    } else {
+        ::KillTimer(hwnd_, kPreviewTimerId);
+    }
 }
 
 void WidgetManagerWindow::Hide() const noexcept {
@@ -408,13 +592,14 @@ void WidgetManagerWindow::ApplyDiscreteSliderAt(HitKind kind, float dipX) {
             if (cfg.kind != WidgetKind::Image) {
                 const bool isMusic = (cfg.kind == WidgetKind::Music);
                 const bool isCalendar = (cfg.kind == WidgetKind::Calendar);
-                const int presetCount = isCalendar ? 3 : 4;
+                const bool isSplitXL = cfg.kind == WidgetKind::Clock && cfg.style == ClockStyle::SplitXL;
+                const int presetCount = isCalendar ? 3 : ((isMusic || isSplitXL) ? 5 : 4);
                 if (step < 0 || step >= presetCount) {
                     return;
                 }
                 const SizePreset* presets = isCalendar
                     ? kCalendarSizePresets
-                    : (isMusic ? kMusicSizePresets : kClockSizePresets);
+                    : (isMusic ? kMusicSizePresets : (isSplitXL ? kClockXlSizePresets : kClockSizePresets));
                 if (cfg.gridCols == presets[step].cols && cfg.gridRows == presets[step].rows) {
                     return;
                 }
@@ -555,6 +740,10 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
         SetPage(Page::ActiveWidgets);
         Render();
         break;
+    case HitKind::NavDesktops:
+        SetPage(Page::Desktops);
+        Render();
+        break;
     case HitKind::NavSettings:
         SetPage(Page::Settings);
         Render();
@@ -689,20 +878,10 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
     case HitKind::PickClockBorder: {
         auto [ok, cfg] = findSelected();
         if (ok && cfg.kind == WidgetKind::Clock && callbacks_.onUpdateWidget) {
-            static COLORREF customColors[16]{};
             std::uint32_t& color = hit->kind == HitKind::PickClockBackground
                 ? cfg.clockBackgroundRgb
                 : cfg.clockBorderRgb;
-            CHOOSECOLORW dialog{};
-            dialog.lStructSize = sizeof(dialog);
-            dialog.hwndOwner = hwnd_;
-            dialog.rgbResult = RGB((color >> 16) & 0xFFu, (color >> 8) & 0xFFu, color & 0xFFu);
-            dialog.lpCustColors = customColors;
-            dialog.Flags = CC_FULLOPEN | CC_RGBINIT;
-            if (::ChooseColorW(&dialog)) {
-                color = (static_cast<std::uint32_t>(GetRValue(dialog.rgbResult)) << 16)
-                    | (static_cast<std::uint32_t>(GetGValue(dialog.rgbResult)) << 8)
-                    | static_cast<std::uint32_t>(GetBValue(dialog.rgbResult));
+            if (ShowColorPickerDialog(hwnd_, color)) {
                 callbacks_.onUpdateWidget(cfg, false);
             }
             Render();
@@ -810,21 +989,7 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
     case HitKind::PickAccentColor: {
         auto [ok, cfg] = findSelected();
         if (ok && cfg.kind == WidgetKind::Clock && callbacks_.onUpdateWidget) {
-            static COLORREF customColors[16]{};
-            CHOOSECOLORW dialog{};
-            dialog.lStructSize = sizeof(dialog);
-            dialog.hwndOwner = hwnd_;
-            dialog.rgbResult = RGB(
-                (cfg.accentRgb >> 16) & 0xFFu,
-                (cfg.accentRgb >> 8) & 0xFFu,
-                cfg.accentRgb & 0xFFu
-            );
-            dialog.lpCustColors = customColors;
-            dialog.Flags = CC_FULLOPEN | CC_RGBINIT;
-            if (::ChooseColorW(&dialog)) {
-                cfg.accentRgb = (static_cast<std::uint32_t>(GetRValue(dialog.rgbResult)) << 16)
-                    | (static_cast<std::uint32_t>(GetGValue(dialog.rgbResult)) << 8)
-                    | static_cast<std::uint32_t>(GetBValue(dialog.rgbResult));
+            if (ShowColorPickerDialog(hwnd_, cfg.accentRgb)) {
                 callbacks_.onUpdateWidget(cfg, false);
             }
             Render();
@@ -834,21 +999,7 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
     case HitKind::PickCalendarBackground: {
         auto [ok, cfg] = findSelected();
         if (ok && cfg.kind == WidgetKind::Calendar && callbacks_.onUpdateWidget) {
-            static COLORREF customColors[16]{};
-            CHOOSECOLORW dialog{};
-            dialog.lStructSize = sizeof(dialog);
-            dialog.hwndOwner = hwnd_;
-            dialog.rgbResult = RGB(
-                (cfg.backgroundRgb >> 16) & 0xFFu,
-                (cfg.backgroundRgb >> 8) & 0xFFu,
-                cfg.backgroundRgb & 0xFFu
-            );
-            dialog.lpCustColors = customColors;
-            dialog.Flags = CC_FULLOPEN | CC_RGBINIT;
-            if (::ChooseColorW(&dialog)) {
-                cfg.backgroundRgb = (static_cast<std::uint32_t>(GetRValue(dialog.rgbResult)) << 16)
-                    | (static_cast<std::uint32_t>(GetGValue(dialog.rgbResult)) << 8)
-                    | static_cast<std::uint32_t>(GetBValue(dialog.rgbResult));
+            if (ShowColorPickerDialog(hwnd_, cfg.backgroundRgb)) {
                 callbacks_.onUpdateWidget(cfg, false);
             }
             Render();
@@ -858,21 +1009,7 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
     case HitKind::PickCalendarFont: {
         auto [ok, cfg] = findSelected();
         if (ok && cfg.kind == WidgetKind::Calendar && callbacks_.onUpdateWidget) {
-            static COLORREF customColors[16]{};
-            CHOOSECOLORW dialog{};
-            dialog.lStructSize = sizeof(dialog);
-            dialog.hwndOwner = hwnd_;
-            dialog.rgbResult = RGB(
-                (cfg.calendarFontRgb >> 16) & 0xFFu,
-                (cfg.calendarFontRgb >> 8) & 0xFFu,
-                cfg.calendarFontRgb & 0xFFu
-            );
-            dialog.lpCustColors = customColors;
-            dialog.Flags = CC_FULLOPEN | CC_RGBINIT;
-            if (::ChooseColorW(&dialog)) {
-                cfg.calendarFontRgb = (static_cast<std::uint32_t>(GetRValue(dialog.rgbResult)) << 16)
-                    | (static_cast<std::uint32_t>(GetGValue(dialog.rgbResult)) << 8)
-                    | static_cast<std::uint32_t>(GetBValue(dialog.rgbResult));
+            if (ShowColorPickerDialog(hwnd_, cfg.calendarFontRgb)) {
                 callbacks_.onUpdateWidget(cfg, false);
             }
             Render();
@@ -968,6 +1105,63 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
         }
         Render();
         break;
+    case HitKind::SaveDesktop: {
+        std::wstring name;
+        if (PromptDesktopName(hwnd_, name) && callbacks_.onSaveDesktop) {
+            std::wstring error;
+            if (!callbacks_.onSaveDesktop(name, error)) {
+                ::MessageBoxW(hwnd_, error.c_str(), L"VoidShell — guardar diseño", MB_ICONWARNING | MB_OK);
+            }
+            Render();
+        }
+        break;
+    }
+    case HitKind::ImportDesktop: {
+        std::wstring path;
+        if (PickDesktopArchiveToImport(hwnd_, path) && callbacks_.onImportDesktop) {
+            std::wstring error;
+            if (!callbacks_.onImportDesktop(path, error)) {
+                ::MessageBoxW(hwnd_, error.c_str(), L"VoidShell — importar diseño", MB_ICONWARNING | MB_OK);
+            }
+            Render();
+        }
+        break;
+    }
+    case HitKind::ApplyDesktop: {
+        const std::wstring name = hit->text;
+        if (callbacks_.onApplyDesktop) {
+            std::wstring error;
+            if (!callbacks_.onApplyDesktop(name, error)) {
+                ::MessageBoxW(hwnd_, error.c_str(), L"VoidShell — aplicar diseño", MB_ICONWARNING | MB_OK);
+            }
+            Render();
+        }
+        break;
+    }
+    case HitKind::ExportDesktop: {
+        const std::wstring name = hit->text;
+        std::wstring path;
+        if (PickDesktopArchiveToExport(hwnd_, name, path) && callbacks_.onExportDesktop) {
+            std::wstring error;
+            if (!callbacks_.onExportDesktop(name, path, error)) {
+                ::MessageBoxW(hwnd_, error.c_str(), L"VoidShell — exportar diseño", MB_ICONWARNING | MB_OK);
+            }
+        }
+        break;
+    }
+    case HitKind::DeleteDesktop: {
+        const std::wstring name = hit->text;
+        const std::wstring question = L"¿Borrar el diseño \"" + name + L"\" y sus imágenes guardadas?";
+        if (::MessageBoxW(hwnd_, question.c_str(), L"VoidShell — borrar diseño", MB_ICONWARNING | MB_YESNO | MB_DEFBUTTON2) == IDYES &&
+            callbacks_.onDeleteDesktop) {
+            std::wstring error;
+            if (!callbacks_.onDeleteDesktop(name, error)) {
+                ::MessageBoxW(hwnd_, error.c_str(), L"VoidShell — borrar diseño", MB_ICONWARNING | MB_OK);
+            }
+            Render();
+        }
+        break;
+    }
     case HitKind::OpenConfigFolder:
         if (callbacks_.onOpenConfigFolder) {
             callbacks_.onOpenConfigFolder();
@@ -1041,9 +1235,16 @@ void WidgetManagerWindow::Render() {
         SetPage(Page::ActiveWidgets);
     }
 
-    const ClockTimeSnapshot time = ClockWidget::CaptureLocalTime(selected ? selected->use24Hour : true);
-    const MediaSnapshot media = callbacks_.mediaMonitor ? callbacks_.mediaMonitor->GetMetadataSnapshot() : MediaSnapshot{};
-    SyncPreviewArtBitmap(rt_.Get(), media);
+    const bool livePreview = page_ == Page::Home || page_ == Page::EditWidget;
+    const ClockTimeSnapshot time = page_ == Page::Settings
+        ? ClockTimeSnapshot{}
+        : ClockWidget::CaptureLocalTime(selected ? selected->use24Hour : true);
+    const MediaSnapshot media = livePreview && callbacks_.mediaMonitor
+        ? callbacks_.mediaMonitor->GetMetadataSnapshot()
+        : MediaSnapshot{};
+    if (livePreview) {
+        SyncPreviewArtBitmap(rt_.Get(), media);
+    }
 
     rt_->BeginDraw();
     rt_->Clear(D2D1::ColorF(0.055f, 0.067f, 0.090f, 1.0f)); // #0E1117
@@ -1056,7 +1257,10 @@ void WidgetManagerWindow::Render() {
         DrawHomePage(rt_.Get(), kSidebarWidth, contentW, h, time, media);
         break;
     case Page::ActiveWidgets:
-        DrawActiveWidgetsPage(rt_.Get(), kSidebarWidth, contentW, h, widgets, time, media);
+        DrawActiveWidgetsPage(rt_.Get(), kSidebarWidth, contentW, h, widgets, time);
+        break;
+    case Page::Desktops:
+        DrawDesktopsPage(rt_.Get(), kSidebarWidth, contentW, h);
         break;
     case Page::EditWidget:
         if (selected != nullptr) {
@@ -1136,6 +1340,7 @@ void WidgetManagerWindow::DrawSidebar(ID2D1HwndRenderTarget* rt, float w, float 
 
     drawNavItem(68.0f, L"Home", HitKind::NavHome, page_ == Page::Home, 0, -1);
     drawNavItem(114.0f, L"Active Widgets", HitKind::NavActiveWidgets, page_ == Page::ActiveWidgets || page_ == Page::EditWidget, 1, static_cast<int>(activeCount));
+    drawNavItem(160.0f, L"Desktops", HitKind::NavDesktops, page_ == Page::Desktops, 1, -1);
     drawNavItem(h - 94.0f, L"Settings", HitKind::NavSettings, page_ == Page::Settings, 2, -1);
 
     DrawTextStr(
@@ -1415,8 +1620,7 @@ void WidgetManagerWindow::DrawActiveWidgetsPage(
     float w,
     float h,
     const std::vector<ClockConfig>& widgets,
-    const ClockTimeSnapshot& time,
-    const MediaSnapshot& media
+    const ClockTimeSnapshot& time
 ) {
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> textMain, textSub, cardBg, cardHov, border, accent, danger, btnBg;
     rt->CreateSolidColorBrush(D2D1::ColorF(0.95f, 0.96f, 0.98f, 1.0f), textMain.GetAddressOf());
@@ -1502,9 +1706,9 @@ void WidgetManagerWindow::DrawActiveWidgetsPage(
                 dwriteFactory_,
                 D2D1::RectF(cRect.left + 12.0f, cRect.top + 22.0f, cRect.left + 144.0f, cRect.bottom - 22.0f),
                 item,
-                media,
-                previewArtBitmap_.Get(),
-                previewBlurredBitmap_.Get(),
+                MediaSnapshot{},
+                nullptr,
+                nullptr,
                 0,
                 false,
                 false,
@@ -1517,7 +1721,7 @@ void WidgetManagerWindow::DrawActiveWidgetsPage(
                 dwriteFactory_,
                 D2D1::RectF(cRect.left + 14.0f, cRect.top + 14.0f, cRect.left + 132.0f, cRect.bottom - 14.0f),
                 item,
-                GetPreviewImageBitmap(rt_.Get(), item.imagePath),
+                nullptr,
                 false,
                 false,
                 false
@@ -1533,13 +1737,12 @@ void WidgetManagerWindow::DrawActiveWidgetsPage(
                 false
             );
         } else if (item.kind == WidgetKind::App) {
-            auto appIcon = AppWidget::LoadIconBitmap(rt, item);
             AppWidget::DrawAppCard(
                 rt,
                 dwriteFactory_,
                 D2D1::RectF(cRect.left + 28.0f, cRect.top + 18.0f, cRect.left + 126.0f, cRect.bottom - 18.0f),
                 item,
-                appIcon.Get(),
+                nullptr,
                 false,
                 false,
                 false
@@ -1609,6 +1812,81 @@ void WidgetManagerWindow::DrawActiveWidgetsPage(
     const int rows = static_cast<int>((widgets.size() + cols - 1) / cols);
     const float totalHeight = (y + scrollY_) + rows * (cardH + gap) + 24.0f;
     maxScrollY_ = std::max(0.0f, totalHeight - h);
+    scrollY_ = std::clamp(scrollY_, 0.0f, maxScrollY_);
+}
+
+void WidgetManagerWindow::DrawDesktopsPage(ID2D1HwndRenderTarget* rt, float x0, float w, float h) {
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> textMain, textSub, cardBg, cardHov, border, accent, danger;
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.95f, 0.96f, 0.98f, 1.0f), textMain.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.62f, 0.68f, 0.78f, 1.0f), textSub.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.095f, 0.118f, 0.165f, 1.0f), cardBg.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.132f, 0.162f, 0.225f, 1.0f), cardHov.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.10f), border.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.45f, 0.71f, 1.0f, 1.0f), accent.GetAddressOf());
+    rt->CreateSolidColorBrush(D2D1::ColorF(0.99f, 0.56f, 0.62f, 1.0f), danger.GetAddressOf());
+
+    auto titleFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_SEMI_BOLD, 22.0f);
+    auto nameFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 14.0f);
+    auto descFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_REGULAR, 12.0f);
+    auto btnFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 11.5f, DWRITE_TEXT_ALIGNMENT_CENTER);
+
+    const float left = x0 + 30.0f;
+    const float right = x0 + w - 30.0f;
+    DrawTextStr(rt, L"Desktops", titleFmt.Get(), D2D1::RectF(left, 24.0f, right, 58.0f), textMain.Get());
+
+    auto drawTopButton = [&](float bx, float width, const wchar_t* label, HitKind kind) {
+        const D2D1_RECT_F rect = D2D1::RectF(bx, 72.0f, bx + width, 110.0f);
+        const bool hovered = hoveredKind_ == kind;
+        rt->FillRoundedRectangle(D2D1::RoundedRect(rect, 8.0f, 8.0f), hovered ? cardHov.Get() : cardBg.Get());
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(rect, 8.0f, 8.0f), hovered ? accent.Get() : border.Get(), 1.0f);
+        DrawTextStr(rt, label, btnFmt.Get(), rect, hovered ? accent.Get() : textMain.Get());
+        hitRegions_.push_back({ rect, kind, 0, 0 });
+    };
+    drawTopButton(left, 150.0f, L"+ Guardar diseño", HitKind::SaveDesktop);
+    drawTopButton(left + 162.0f, 142.0f, L"Importar .rar", HitKind::ImportDesktop);
+
+    const auto designs = callbacks_.getDesktopDesigns ? callbacks_.getDesktopDesigns() : std::vector<DesktopDesign>{};
+    const float firstY = 124.0f;
+    const float rowHeight = 104.0f;
+    const float cardHeight = 92.0f;
+    for (std::size_t i = 0; i < designs.size(); ++i) {
+        const float y = firstY + static_cast<float>(i) * rowHeight - scrollY_;
+        if (y + cardHeight < 116.0f || y > h) {
+            continue;
+        }
+        const auto& design = designs[i];
+        const D2D1_RECT_F card = D2D1::RectF(left, y, right, y + cardHeight);
+        const bool rowHovered = hoveredId_ == static_cast<std::uint32_t>(i + 1);
+        rt->FillRoundedRectangle(D2D1::RoundedRect(card, 11.0f, 11.0f), rowHovered ? cardHov.Get() : cardBg.Get());
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(card, 11.0f, 11.0f), rowHovered ? accent.Get() : border.Get(), 1.0f);
+
+        const float buttonsWidth = 294.0f;
+        const float infoRight = right - buttonsWidth - 20.0f;
+        DrawTextStr(rt, design.name, nameFmt.Get(), D2D1::RectF(left + 18.0f, y + 16.0f, infoRight, y + 40.0f), textMain.Get());
+        const std::wstring count = std::to_wstring(design.widgetCount) +
+            (design.widgetCount == 1 ? L" widget guardado" : L" widgets guardados");
+        DrawTextStr(rt, count, descFmt.Get(), D2D1::RectF(left + 18.0f, y + 46.0f, infoRight, y + 68.0f), textSub.Get());
+
+        auto drawAction = [&](float bx, float width, const wchar_t* label, HitKind kind, ID2D1Brush* fg) {
+            const D2D1_RECT_F rect = D2D1::RectF(bx, y + 28.0f, bx + width, y + 64.0f);
+            const bool hovered = hoveredKind_ == kind && hoveredId_ == static_cast<std::uint32_t>(i + 1);
+            rt->FillRoundedRectangle(D2D1::RoundedRect(rect, 7.0f, 7.0f), hovered ? cardHov.Get() : cardBg.Get());
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(rect, 7.0f, 7.0f), hovered ? accent.Get() : border.Get(), 1.0f);
+            DrawTextStr(rt, label, btnFmt.Get(), rect, hovered ? accent.Get() : fg);
+            hitRegions_.push_back({ rect, kind, static_cast<std::uint32_t>(i + 1), 0, design.name });
+        };
+        const float actionX = right - buttonsWidth;
+        drawAction(actionX, 100.0f, L"Aplicar", HitKind::ApplyDesktop, textMain.Get());
+        drawAction(actionX + 108.0f, 94.0f, L"Exportar", HitKind::ExportDesktop, textMain.Get());
+        drawAction(actionX + 210.0f, 84.0f, L"Borrar", HitKind::DeleteDesktop, danger.Get());
+    }
+
+    if (designs.empty()) {
+        DrawTextStr(rt, L"Todavía no hay diseños guardados. Guarda la distribución actual para crear uno.",
+            descFmt.Get(), D2D1::RectF(left, 142.0f, right, 180.0f), textSub.Get());
+    }
+
+    maxScrollY_ = std::max(0.0f, firstY + static_cast<float>(designs.size()) * rowHeight + 20.0f - h);
     scrollY_ = std::clamp(scrollY_, 0.0f, maxScrollY_);
 }
 
@@ -1925,19 +2203,17 @@ void WidgetManagerWindow::DrawEditWidgetPage(
         const HitKind kinds[] = {
             HitKind::PickAccentColor,
             HitKind::PickClockFont,
-            HitKind::PickClockBackground,
-            HitKind::PickClockBorder
+            HitKind::PickClockBackground
         };
-        const wchar_t* labels[] = { L"Texto", L"Letra/tam.", L"Fondo", L"Borde" };
+        const wchar_t* labels[] = { L"Texto/borde", L"Letra/tam.", L"Fondo" };
         const std::uint32_t colors[] = {
             selected.accentRgb,
             0,
-            selected.clockBackgroundRgb,
-            selected.clockBorderRgb
+            selected.clockBackgroundRgb
         };
         constexpr float buttonGap = 5.0f;
-        const float buttonW = (halfW - buttonGap * 3.0f) / 4.0f;
-        for (int i = 0; i < 4; ++i) {
+        const float buttonW = (halfW - buttonGap * 2.0f) / 3.0f;
+        for (int i = 0; i < 3; ++i) {
             const float x = left + i * (buttonW + buttonGap);
             const D2D1_RECT_F r = D2D1::RectF(x, y + 25.0f, x + buttonW, y + 56.0f);
             const bool hovered = hoveredKind_ == kinds[i];
@@ -2067,10 +2343,10 @@ void WidgetManagerWindow::DrawEditWidgetPage(
         DrawTextStr(rt, L"1 × 1 casilla", valFmt.Get(), D2D1::RectF(left, y + 24.0f, left + halfW, y + 52.0f), textMain.Get());
         y += 68.0f;
     } else {
-        const int szCount = isCalendar ? 3 : 4;
+        const int szCount = isCalendar ? 3 : ((isMusic || isSplitXL) ? 5 : 4);
         const SizePreset* szPresets = isCalendar
             ? kCalendarSizePresets
-            : (isMusic ? kMusicSizePresets : kClockSizePresets);
+            : (isMusic ? kMusicSizePresets : (isSplitXL ? kClockXlSizePresets : kClockSizePresets));
         int activeIdx = 0;
         for (int i = 0; i < szCount; ++i) {
             if (szPresets[i].cols == selected.gridCols && szPresets[i].rows == selected.gridRows) {
@@ -2298,7 +2574,8 @@ LRESULT WidgetManagerWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
     }
 
     case WM_TIMER:
-        if (wParam == kPreviewTimerId && IsVisible()) {
+        if (wParam == kPreviewTimerId && IsVisible() &&
+            (page_ == Page::Home || page_ == Page::EditWidget)) {
             Render();
         }
         return 0;

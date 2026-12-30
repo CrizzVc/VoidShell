@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <string>
 
+#include "core/DesktopStore.hpp"
 #include "core/ConfigStore.hpp"
 
 namespace voidshell {
@@ -128,6 +129,22 @@ bool VoidShellApp::Initialize() {
     cbs.onUpdateWidget = [this](const ClockConfig& cfg, bool sizeChanged) { UpdateWidgetConfig(cfg, sizeChanged); };
     cbs.onRemoveWidget = [this](std::uint32_t id) { RemoveWidget(id); };
     cbs.onRemoveAllWidgets = [this]() { RemoveAllWidgets(); };
+    cbs.getDesktopDesigns = []() { return DesktopStore::List(); };
+    cbs.onSaveDesktop = [this](const std::wstring& name, std::wstring& error) {
+        return DesktopStore::Save(name, GetWidgetConfigs(), error);
+    };
+    cbs.onApplyDesktop = [this](const std::wstring& name, std::wstring& error) {
+        return ApplyDesktop(name, error);
+    };
+    cbs.onExportDesktop = [](const std::wstring& name, const std::wstring& path, std::wstring& error) {
+        return DesktopStore::Export(name, path, error);
+    };
+    cbs.onImportDesktop = [](const std::wstring& path, std::wstring& error) {
+        return DesktopStore::Import(path, error);
+    };
+    cbs.onDeleteDesktop = [](const std::wstring& name, std::wstring& error) {
+        return DesktopStore::Delete(name, error);
+    };
     cbs.onSnapWidget = [this](std::uint32_t id, ClockSnapPreset preset) { SnapWidget(id, preset); };
     cbs.onResolveCollisions = [this]() {
         grid_.RefreshMetrics();
@@ -706,6 +723,48 @@ void VoidShellApp::RemoveAllWidgets() {
     if (manager_) {
         manager_->Refresh();
     }
+}
+
+bool VoidShellApp::ApplyDesktop(const std::wstring& name, std::wstring& error) {
+    std::vector<ClockConfig> design;
+    if (!DesktopStore::Load(name, design, error)) {
+        return false;
+    }
+
+    if (!desktopHost_.IsAlive()) {
+        if (!desktopHost_.Locate()) {
+            error = L"No se encontró SHELLDLL_DefView / SysListView32 en explorer.exe.";
+            return false;
+        }
+        grid_.Attach(desktopHost_.handles().listView, desktopHost_.handles().explorerPid);
+        grid_.RefreshMetrics();
+    }
+
+    for (auto& widget : widgets_) {
+        widget.StopAndDestroy();
+    }
+    widgets_.clear();
+
+    bool allCreated = true;
+    for (auto& config : design) {
+        config.id = nextWidgetId_++;
+        config.hasSavedPosition = true;
+        if (!SpawnWidget(config, true)) {
+            allCreated = false;
+            break;
+        }
+    }
+
+    SaveConfig();
+    UpdateTrayTooltip();
+    if (manager_) {
+        manager_->Refresh();
+    }
+    if (!allCreated) {
+        error = L"El diseño se aplicó parcialmente: no se pudieron crear todos los widgets.";
+        return false;
+    }
+    return true;
 }
 
 void VoidShellApp::SnapWidget(std::uint32_t id, ClockSnapPreset preset) {

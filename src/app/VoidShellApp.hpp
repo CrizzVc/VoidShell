@@ -127,6 +127,7 @@ private:
     void UpdateWidgetConfig(const ClockConfig& updated, bool sizeChanged);
     void RemoveWidget(std::uint32_t id);
     void RemoveAllWidgets();
+    bool ApplyDesktop(const std::wstring& name, std::wstring& error);
     void SnapWidget(std::uint32_t id, ClockSnapPreset preset);
     void ApplyWidgetPlacement(ActiveWidgetEntry* entry, CellCoord cell, bool resolveCollisions);
     void RunUnifiedCollisionPass();

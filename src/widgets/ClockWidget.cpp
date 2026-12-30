@@ -243,7 +243,7 @@ void ClockWidget::DrawClockCard(
 
     const D2D1_COLOR_F accentColor = RgbToColorF(config.accentRgb, 0.94f);
     const D2D1_COLOR_F borderColor = isSplitXL
-        ? RgbToColorF(config.clockBorderRgb, hovered || dragging ? 0.96f : 0.82f)
+        ? RgbToColorF(config.accentRgb, 0.96f)
         : (dragging
         ? RgbToColorF(config.accentRgb, 0.80f)
         : (config.style == ClockStyle::Neon
@@ -349,7 +349,7 @@ void ClockWidget::DrawClockCard(
         if (config.showDate) {
             const float dateSize = std::clamp(std::min(width * 0.095f, height * 0.082f), 9.5f, 18.0f);
             auto dateFmt = CreateFormat(dwriteFactory, L"Segoe UI", DWRITE_FONT_WEIGHT_REGULAR, dateSize, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            DrawTextBox(rt, time.dateText, dateFmt.Get(), D2D1::RectF(innerL, card.rect.bottom - dateReserve - 2.0f, innerR, card.rect.bottom - 4.0f), secondaryBrush.Get());
+            DrawTextBox(rt, time.dateText, dateFmt.Get(), D2D1::RectF(innerL, card.rect.bottom - dateReserve - 2.0f, innerR, card.rect.bottom - 4.0f), primaryBrush.Get());
         }
         break;
     }
@@ -385,7 +385,7 @@ void ClockWidget::DrawClockCard(
         if (config.showDate) {
             const float dateSize = std::clamp(std::min(width * 0.095f, height * 0.082f), 9.5f, 18.0f);
             auto dateFmt = CreateFormat(dwriteFactory, L"Segoe UI", DWRITE_FONT_WEIGHT_MEDIUM, dateSize, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_FAR);
-            DrawTextBox(rt, time.dateText, dateFmt.Get(), D2D1::RectF(innerL, innerT, innerR, innerB), secondaryBrush.Get());
+            DrawTextBox(rt, time.dateText, dateFmt.Get(), D2D1::RectF(innerL, innerT, innerR, innerB), primaryBrush.Get());
         }
         break;
     }
@@ -393,7 +393,9 @@ void ClockWidget::DrawClockCard(
     case ClockStyle::SplitXL: {
         const float dateReserve = config.showDate ? std::clamp(cardH * 0.14f, 11.0f, 28.0f) : 0.0f;
         const float timeAreaH = std::max(1.0f, innerH - dateReserve);
+        const float timeOffsetY = -std::clamp(cardH * 0.015f, 1.5f, 4.0f);
         const bool vertical = config.gridCols == 2 && config.gridRows == 2;
+        const std::wstring splitXLTimeText = time.hourText + L":" + time.minuteText;
         const float fitLimit = vertical
             ? std::min(timeAreaH * 0.50f, innerW * 0.82f)
             : std::min(timeAreaH * 0.94f, innerW * 0.36f);
@@ -408,16 +410,17 @@ void ClockWidget::DrawClockCard(
             timeFmt = CreateFormat(dwriteFactory, L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_SEMI_BOLD, timeSize, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
         }
         if (vertical) {
-            const float timeBottom = innerT + timeAreaH;
-            const float midY = innerT + timeAreaH * 0.5f;
-            DrawTextBox(rt, time.hourText, timeFmt.Get(), D2D1::RectF(innerL, innerT, innerR, midY), primaryBrush.Get());
+            const float timeTop = innerT + timeOffsetY;
+            const float timeBottom = innerT + timeAreaH + timeOffsetY;
+            const float midY = innerT + timeAreaH * 0.5f + timeOffsetY;
+            DrawTextBox(rt, time.hourText, timeFmt.Get(), D2D1::RectF(innerL, timeTop, innerR, midY), primaryBrush.Get());
             DrawTextBox(rt, time.minuteText, timeFmt.Get(), D2D1::RectF(innerL, midY, innerR, timeBottom), accentBrush.Get());
         } else {
             DrawTextBox(
                 rt,
-                time.timeText,
+                splitXLTimeText,
                 timeFmt.Get(),
-                D2D1::RectF(innerL, innerT, innerR, innerT + timeAreaH),
+                D2D1::RectF(innerL, innerT + timeOffsetY, innerR, innerT + timeAreaH + timeOffsetY),
                 primaryBrush.Get()
             );
         }
@@ -430,7 +433,7 @@ void ClockWidget::DrawClockCard(
                 time.dateText,
                 dateFmt.Get(),
                 D2D1::RectF(innerL, card.rect.bottom - dateReserve, innerR, innerB),
-                secondaryBrush.Get()
+                primaryBrush.Get()
             );
         }
         break;
@@ -479,7 +482,7 @@ void ClockWidget::DrawClockCard(
         if (config.showDate) {
             const float dateSize = std::clamp(std::min(width * 0.09f, height * 0.08f), 9.0f, 16.0f);
             auto dateFmt = CreateFormat(dwriteFactory, L"Segoe UI", DWRITE_FONT_WEIGHT_REGULAR, dateSize, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            DrawTextBox(rt, time.dateText, dateFmt.Get(), D2D1::RectF(innerL, card.rect.bottom - dateReserve - 2.0f, innerR, card.rect.bottom - 4.0f), secondaryBrush.Get());
+            DrawTextBox(rt, time.dateText, dateFmt.Get(), D2D1::RectF(innerL, card.rect.bottom - dateReserve - 2.0f, innerR, card.rect.bottom - 4.0f), primaryBrush.Get());
         }
         break;
     }
@@ -519,7 +522,7 @@ void ClockWidget::DrawClockCard(
         }
 
         if (config.showDate) {
-            DrawTextBox(rt, time.dateText, dateFmt.Get(), D2D1::RectF(innerL, belowY, innerR, innerB), secondaryBrush.Get());
+            DrawTextBox(rt, time.dateText, dateFmt.Get(), D2D1::RectF(innerL, belowY, innerR, innerB), primaryBrush.Get());
         }
         break;
     }

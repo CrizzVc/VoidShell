@@ -9,6 +9,7 @@
 #include <cwctype>
 #include <filesystem>
 
+#include "ui/ColorPickerDialog.hpp"
 #include "widgets/ImageWidget.hpp"
 
 namespace voidshell {
@@ -120,20 +121,7 @@ bool AppWidget::PickIconPath(HWND owner, std::wstring& outPath) {
 }
 
 bool AppWidget::PickBackgroundColor(HWND owner, std::uint32_t& rgb) {
-    static COLORREF customColors[16]{};
-    CHOOSECOLORW dialog{};
-    dialog.lStructSize = sizeof(dialog);
-    dialog.hwndOwner = owner;
-    dialog.rgbResult = RGB((rgb >> 16) & 0xFFu, (rgb >> 8) & 0xFFu, rgb & 0xFFu);
-    dialog.lpCustColors = customColors;
-    dialog.Flags = CC_FULLOPEN | CC_RGBINIT;
-    if (!::ChooseColorW(&dialog)) {
-        return false;
-    }
-    rgb = (static_cast<std::uint32_t>(GetRValue(dialog.rgbResult)) << 16)
-        | (static_cast<std::uint32_t>(GetGValue(dialog.rgbResult)) << 8)
-        | static_cast<std::uint32_t>(GetBValue(dialog.rgbResult));
-    return true;
+    return ShowColorPickerDialog(owner, rgb);
 }
 
 bool AppWidget::ResolveShortcut(const std::wstring& path, ClockConfig& config, std::wstring* error) {
