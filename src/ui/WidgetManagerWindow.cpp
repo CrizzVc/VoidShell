@@ -3,6 +3,7 @@
 #include <commdlg.h>
 #include <dwmapi.h>
 #include <shlobj.h>
+#include <shobjidl.h>
 #include <windowsx.h>
 
 #include "core/ConfigStore.hpp"
@@ -786,47 +787,49 @@ ID2D1Bitmap* WidgetManagerWindow::GetPreviewAppIconBitmap(ID2D1RenderTarget* rt,
     return inserted->second.bitmap.Get();
 }
 
-void WidgetManagerWindow::LoadCustomWallpapers(std::vector<std::wstring>& outPaths) const {
-    outPaths.clear();
-    const std::filesystem::path listPath = std::filesystem::path(ConfigStore::GetConfigFilePath()).parent_path() / L"wallpapers.txt";
-    std::ifstream in(listPath, std::ios::binary);
+void WidgetManagerWindow::LoadWallpaperFolder() {
+    wallpaperFolderLoaded_ = true;
+    wallpaperFolder_.clear();
+    const std::filesystem::path filePath = std::filesystem::path(ConfigStore::GetConfigFilePath()).parent_path() / L"wallpaper_folder.txt";
+    std::ifstream in(filePath, std::ios::binary);
     if (!in.is_open()) {
         return;
     }
     std::string line;
-    std::error_code ec;
-    while (std::getline(in, line)) {
+    if (std::getline(in, line)) {
         while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) {
             line.pop_back();
         }
-        if (line.empty()) continue;
         const std::wstring wpath = Utf8ToWide(line);
-        if (!wpath.empty() && std::filesystem::is_regular_file(wpath, ec) && !ec) {
-            outPaths.push_back(wpath);
+        std::error_code ec;
+        if (!wpath.empty() && std::filesystem::is_directory(wpath, ec) && !ec) {
+            wallpaperFolder_ = wpath;
         }
     }
 }
 
-void WidgetManagerWindow::SaveCustomWallpapers() const {
+void WidgetManagerWindow::SaveWallpaperFolder() const {
     const std::filesystem::path dir = std::filesystem::path(ConfigStore::GetConfigFilePath()).parent_path();
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
-    const std::filesystem::path listPath = dir / L"wallpapers.txt";
-    std::ofstream out(listPath, std::ios::binary | std::ios::trunc);
+    const std::filesystem::path filePath = dir / L"wallpaper_folder.txt";
+    std::ofstream out(filePath, std::ios::binary | std::ios::trunc);
     if (!out.is_open()) {
         return;
     }
-    for (const auto& entry : wallpapers_) {
-        if (entry.isCustom && !entry.path.empty()) {
-            const std::string utf8 = WideToUtf8(entry.path);
-            if (!utf8.empty()) {
-                out << utf8 << "\n";
-            }
+    if (!wallpaperFolder_.empty()) {
+        const std::string utf8 = WideToUtf8(wallpaperFolder_);
+        if (!utf8.empty()) {
+            out << utf8 << "\n";
         }
     }
 }
 
 void WidgetManagerWindow::RefreshWallpapers(bool preserveSelection) {
+    if (!wallpaperFolderLoaded_) {
+        LoadWallpaperFolder();
+    }
+
     std::wstring previousSelectedPath;
     if (preserveSelection && wallpapersLoaded_ && wallpaperIndex_ >= 0 &&
         wallpaperIndex_ < static_cast<int>(wallpapers_.size())) {
@@ -843,60 +846,34 @@ void WidgetManagerWindow::RefreshWallpapers(bool preserveSelection) {
     }
 
     std::vector<WallpaperEntry> found;
-    std::unordered_set<std::wstring> seenPaths;
-    auto addCandidate = [&](const std::filesystem::path& p, const std::wstring& sourceLabel, bool isCustom, bool isCurrent) {
+    if (!wallpaperFolder_.empty()) {
         std::error_code ec;
-        if (!std::filesystem::is_regular_file(p, ec) || ec) {
-            return;
-        }
-        if (!isCurrent && !IsSupportedWallpaperExt(p)) {
-            return;
-        }
-        const std::wstring norm = ToLowerCopy(p.wstring());
-        if (!seenPaths.insert(norm).second) {
-            return;
-        }
-        WallpaperEntry entry{};
-        entry.path = p.wstring();
-        entry.title = BuildWallpaperTitle(p, isCurrent, isCustom);
-        entry.subtitle = sourceLabel;
-        entry.isCustom = isCustom;
-        found.push_back(std::move(entry));
-    };
+        if (std::filesystem::is_directory(wallpaperFolder_, ec) && !ec) {
+            std::vector<std::filesystem::path> imageFiles;
+            for (const auto& it : std::filesystem::directory_iterator(
+                     wallpaperFolder_, std::filesystem::directory_options::skip_permission_denied, ec)) {
+                if (ec) break;
+                if (!it.is_regular_file(ec) || ec) continue;
+                if (IsSupportedWallpaperExt(it.path())) {
+                    imageFiles.push_back(it.path());
+                }
+            }
+            std::sort(imageFiles.begin(), imageFiles.end(), [](const auto& a, const auto& b) {
+                return _wcsicmp(a.filename().c_str(), b.filename().c_str()) < 0;
+            });
 
-    if (!currentWallpaperPath_.empty()) {
-        addCandidate(currentWallpaperPath_, L"Fondo activo de Windows", false, true);
-    }
-
-    std::vector<std::wstring> customPaths;
-    LoadCustomWallpapers(customPaths);
-    for (const auto& cp : customPaths) {
-        addCandidate(cp, L"Imagen personalizada", true, false);
-    }
-
-    auto scanDir = [&](const std::filesystem::path& root, const std::wstring& label, int maxFiles) {
-        std::error_code ec;
-        if (!std::filesystem::exists(root, ec) || ec) {
-            return;
+            const std::wstring folderName = std::filesystem::path(wallpaperFolder_).filename().wstring();
+            const std::wstring subLabel = folderName.empty() ? wallpaperFolder_ : (L"Carpeta: " + folderName);
+            found.reserve(imageFiles.size());
+            for (const auto& p : imageFiles) {
+                WallpaperEntry entry{};
+                entry.path = p.wstring();
+                entry.title = BuildWallpaperTitle(p, false, true);
+                entry.subtitle = subLabel;
+                entry.isCustom = true;
+                found.push_back(std::move(entry));
+            }
         }
-        int added = 0;
-        for (const auto& it : std::filesystem::recursive_directory_iterator(
-                 root, std::filesystem::directory_options::skip_permission_denied, ec)) {
-            if (ec) break;
-            if (!it.is_regular_file(ec) || ec) continue;
-            const std::wstring dirName = ToLowerCopy(it.path().parent_path().filename().wstring());
-            if (dirName == L"touchkeyboard") continue;
-            addCandidate(it.path(), label, false, false);
-            if (++added >= maxFiles) break;
-        }
-    };
-
-    scanDir(L"C:\\Windows\\Web\\Wallpaper", L"Fondos de Windows", 24);
-    scanDir(L"C:\\Windows\\Web\\4K\\Wallpaper", L"Fondos de Windows 4K", 12);
-
-    wchar_t appData[MAX_PATH]{};
-    if (::GetEnvironmentVariableW(L"APPDATA", appData, MAX_PATH) > 0) {
-        scanDir(std::filesystem::path(appData) / L"Microsoft\\Windows\\Themes\\CachedFiles", L"Fondos recientes de Windows", 8);
     }
 
     wallpapers_ = std::move(found);
@@ -975,34 +952,50 @@ bool WidgetManagerWindow::ApplySelectedWallpaper() {
     return true;
 }
 
-void WidgetManagerWindow::BrowseCustomWallpaper() {
-    std::wstring picked;
-    if (!ImageWidget::PickImagePath(hwnd_, picked) || picked.empty()) {
-        return;
-    }
-    const std::wstring lower = ToLowerCopy(picked);
-    int foundIdx = -1;
-    for (int i = 0; i < static_cast<int>(wallpapers_.size()); ++i) {
-        if (ToLowerCopy(wallpapers_[i].path) == lower) {
-            foundIdx = i;
-            break;
+void WidgetManagerWindow::PickWallpaperFolder() {
+    const HRESULT initHr = ::CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    const bool mustUninit = (initHr == S_OK || initHr == S_FALSE);
+
+    std::wstring pickedFolder;
+    {
+        Microsoft::WRL::ComPtr<IFileOpenDialog> dialog;
+        if (SUCCEEDED(::CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(dialog.GetAddressOf())))) {
+            DWORD opts = 0;
+            dialog->GetOptions(&opts);
+            dialog->SetOptions(opts | FOS_PICKFOLDERS | FOS_PATHMUSTEXIST | FOS_FORCEFILESYSTEM);
+            dialog->SetTitle(L"Seleccionar carpeta de wallpapers");
+
+            if (!wallpaperFolder_.empty()) {
+                Microsoft::WRL::ComPtr<IShellItem> initialFolder;
+                if (SUCCEEDED(::SHCreateItemFromParsingName(wallpaperFolder_.c_str(), nullptr, IID_PPV_ARGS(initialFolder.GetAddressOf())))) {
+                    dialog->SetFolder(initialFolder.Get());
+                }
+            }
+
+            if (SUCCEEDED(dialog->Show(hwnd_))) {
+                Microsoft::WRL::ComPtr<IShellItem> result;
+                if (SUCCEEDED(dialog->GetResult(result.GetAddressOf()))) {
+                    PWSTR pszPath = nullptr;
+                    if (SUCCEEDED(result->GetDisplayName(SIGDN_FILESYSPATH, &pszPath)) && pszPath != nullptr) {
+                        pickedFolder.assign(pszPath);
+                        ::CoTaskMemFree(pszPath);
+                    }
+                }
+            }
         }
     }
-    if (foundIdx < 0) {
-        WallpaperEntry entry{};
-        entry.path = picked;
-        entry.title = BuildWallpaperTitle(picked, false, true);
-        entry.subtitle = L"Imagen personalizada";
-        entry.isCustom = true;
-        const int insertPos = (!currentWallpaperPath_.empty() && !wallpapers_.empty()) ? 1 : 0;
-        wallpapers_.insert(wallpapers_.begin() + insertPos, std::move(entry));
-        foundIdx = insertPos;
-        SaveCustomWallpapers();
+
+    if (mustUninit) {
+        ::CoUninitialize();
     }
-    prevWallpaperIndex_ = wallpaperIndex_;
-    wallpaperIndex_ = foundIdx;
-    wallpaperSlideOffset_ = 0.0f;
-    ApplySelectedWallpaper();
+
+    if (!pickedFolder.empty()) {
+        wallpaperFolder_ = std::move(pickedFolder);
+        SaveWallpaperFolder();
+        wallpaperSlideOffset_ = 0.0f;
+        RefreshWallpapers(false);
+        Render();
+    }
 }
 
 void WidgetManagerWindow::SyncPreviewArtBitmap(ID2D1RenderTarget* rt, const MediaSnapshot& meta) {
@@ -1307,8 +1300,8 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
     case HitKind::WallpaperApply:
         ApplySelectedWallpaper();
         break;
-    case HitKind::WallpaperBrowse:
-        BrowseCustomWallpaper();
+    case HitKind::WallpaperPickFolder:
+        PickWallpaperFolder();
         break;
     case HitKind::HomeClockSelectStyle:
         homeClockStyle_ = static_cast<ClockStyle>(std::clamp(hit->value, 0, 4));
@@ -2102,7 +2095,7 @@ void WidgetManagerWindow::DrawWallpaperBanner(ID2D1HwndRenderTarget* rt, float l
             DrawTextStr(rt, L"Fondo actual de Windows", badgeFmt.Get(), D2D1::RectF(badgeRect.left + 22.0f, badgeRect.top, badgeRect.right - 8.0f, badgeRect.bottom), activeDot.Get());
         } else {
             wchar_t idxLabel[48]{};
-            std::swprintf(idxLabel, 48, L"Fondo de Windows  ·  %d/%zu", curIdx + 1, wallpapers_.size());
+            std::swprintf(idxLabel, 48, L"Wallpapers  ·  %d/%zu", curIdx + 1, wallpapers_.size());
             DrawTextStr(rt, idxLabel, badgeFmt.Get(), D2D1::RectF(badgeRect.left + 12.0f, badgeRect.top, badgeRect.right - 8.0f, badgeRect.bottom), textMain.Get());
         }
 
@@ -2120,7 +2113,7 @@ void WidgetManagerWindow::DrawWallpaperBanner(ID2D1HwndRenderTarget* rt, float l
         }
         DrawTextStr(rt, subText, subFmt.Get(), D2D1::RectF(textL, bannerRect_.top + 94.0f, textR, bannerRect_.top + 120.0f), textSub.Get());
 
-        // Action pills: Apply + Browse custom image
+        // Action pills: Apply + Change folder
         const D2D1_RECT_F applyBtn = D2D1::RectF(textL, bannerRect_.top + 128.0f, textL + 146.0f, bannerRect_.top + 162.0f);
         const bool applyHov = (hoveredKind_ == HitKind::WallpaperApply);
         rt->FillRoundedRectangle(
@@ -2141,12 +2134,12 @@ void WidgetManagerWindow::DrawWallpaperBanner(ID2D1HwndRenderTarget* rt, float l
             hitRegions_.push_back({ applyBtn, HitKind::WallpaperApply, 0, 0 });
         }
 
-        const D2D1_RECT_F browseBtn = D2D1::RectF(applyBtn.right + 12.0f, bannerRect_.top + 128.0f, applyBtn.right + 164.0f, bannerRect_.top + 162.0f);
-        const bool browseHov = (hoveredKind_ == HitKind::WallpaperBrowse);
+        const D2D1_RECT_F browseBtn = D2D1::RectF(applyBtn.right + 12.0f, bannerRect_.top + 128.0f, applyBtn.right + 174.0f, bannerRect_.top + 162.0f);
+        const bool browseHov = (hoveredKind_ == HitKind::WallpaperPickFolder);
         rt->FillRoundedRectangle(D2D1::RoundedRect(browseBtn, 17.0f, 17.0f), browseHov ? arrowHov.Get() : pillOutlineBg.Get());
         rt->DrawRoundedRectangle(D2D1::RoundedRect(browseBtn, 17.0f, 17.0f), textMain.Get(), browseHov ? 1.4f : 1.0f);
-        DrawTextStr(rt, L"+ Elegir imagen...", btnFmt.Get(), browseBtn, textMain.Get());
-        hitRegions_.push_back({ browseBtn, HitKind::WallpaperBrowse, 0, 0 });
+        DrawTextStr(rt, L"Cambiar carpeta...", btnFmt.Get(), browseBtn, textMain.Get());
+        hitRegions_.push_back({ browseBtn, HitKind::WallpaperPickFolder, 0, 0 });
 
         // Bottom-left pagination bars (sliding window of up to 10 bars)
         const int totalCount = static_cast<int>(wallpapers_.size());
@@ -2177,13 +2170,23 @@ void WidgetManagerWindow::DrawWallpaperBanner(ID2D1HwndRenderTarget* rt, float l
             });
         }
     } else {
-        DrawTextStr(rt, L"Selector de fondos de Windows", titleFmt.Get(), D2D1::RectF(textL, bannerRect_.top + 56.0f, textR, bannerRect_.top + 92.0f), textMain.Get());
-        DrawTextStr(rt, L"No se detectaron fondos predeterminados. Elige cualquier imagen de tu equipo.", subFmt.Get(), D2D1::RectF(textL, bannerRect_.top + 96.0f, textR, bannerRect_.top + 130.0f), textSub.Get());
-        const D2D1_RECT_F browseBtn = D2D1::RectF(textL, bannerRect_.top + 136.0f, textL + 168.0f, bannerRect_.top + 172.0f);
-        const bool browseHov = (hoveredKind_ == HitKind::WallpaperBrowse);
-        rt->FillRoundedRectangle(D2D1::RoundedRect(browseBtn, 17.0f, 17.0f), browseHov ? pillHov.Get() : pillBg.Get());
-        DrawTextStr(rt, L"+ Elegir imagen...", btnFmt.Get(), browseBtn, whiteBrush.Get());
-        hitRegions_.push_back({ browseBtn, HitKind::WallpaperBrowse, 0, 0 });
+        const bool hasFolder = !wallpaperFolder_.empty();
+        DrawTextStr(
+            rt,
+            hasFolder ? L"Carpeta sin imágenes compatibles" : L"Carpeta de wallpapers no configurada",
+            titleFmt.Get(),
+            D2D1::RectF(textL, bannerRect_.top + 52.0f, textR + 60.0f, bannerRect_.top + 88.0f),
+            textMain.Get()
+        );
+        const std::wstring emptySubText = hasFolder
+            ? (L"No se encontraron imágenes (.jpg, .png, .bmp) en: " + wallpaperFolder_)
+            : L"Selecciona una carpeta de wallpapers en Settings (o aquí) para mostrar tus fondos.";
+        DrawTextStr(rt, emptySubText, subFmt.Get(), D2D1::RectF(textL, bannerRect_.top + 92.0f, textR + 60.0f, bannerRect_.top + 130.0f), textSub.Get());
+        const D2D1_RECT_F browseBtn = D2D1::RectF(textL, bannerRect_.top + 138.0f, textL + 216.0f, bannerRect_.top + 174.0f);
+        const bool browseHov = (hoveredKind_ == HitKind::WallpaperPickFolder);
+        rt->FillRoundedRectangle(D2D1::RoundedRect(browseBtn, 18.0f, 18.0f), browseHov ? pillHov.Get() : pillBg.Get());
+        DrawTextStr(rt, hasFolder ? L"Cambiar carpeta de wallpapers..." : L"Elegir carpeta de wallpapers...", btnFmt.Get(), browseBtn, whiteBrush.Get());
+        hitRegions_.push_back({ browseBtn, HitKind::WallpaperPickFolder, 0, 0 });
     }
 
     if (clipped) {
@@ -3338,6 +3341,24 @@ void WidgetManagerWindow::DrawSettingsPage(
     const float gap = 12.0f;
     const float bw = (contentW - gap) * 0.5f;
     const float bh = 42.0f;
+
+    // Wide full-width button for Wallpaper Folder selection right under ACCIONES
+    {
+        if (!wallpaperFolderLoaded_) {
+            LoadWallpaperFolder();
+        }
+        const D2D1_RECT_F wpRect = D2D1::RectF(left, y, right, y + bh);
+        const bool isHov = (hoveredKind_ == HitKind::WallpaperPickFolder);
+        rt->FillRoundedRectangle(D2D1::RoundedRect(wpRect, 9.0f, 9.0f), isHov ? cardHov.Get() : cardBg.Get());
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(wpRect, 9.0f, 9.0f), isHov ? accent.Get() : border.Get(), isHov ? 1.4f : 1.0f);
+        DrawTextStr(rt, L"Carpeta de wallpapers", lblFmt.Get(), D2D1::RectF(wpRect.left + 18.0f, wpRect.top, wpRect.left + 210.0f, wpRect.bottom), textMain.Get());
+        const std::wstring folderText = wallpaperFolder_.empty()
+            ? L"Ninguna seleccionada · Elegir carpeta..."
+            : wallpaperFolder_;
+        DrawTextStr(rt, folderText, valFmt.Get(), D2D1::RectF(wpRect.left + 216.0f, wpRect.top, wpRect.right - 18.0f, wpRect.bottom), textSub.Get());
+        hitRegions_.push_back({ wpRect, HitKind::WallpaperPickFolder, 0, 0 });
+        y += bh + 12.0f;
+    }
 
     auto drawBtn = [&](float bx, float by, float width, const wchar_t* label, HitKind kind, bool dangerStyle) {
         const D2D1_RECT_F r = D2D1::RectF(bx, by, bx + width, by + bh);

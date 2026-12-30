@@ -94,7 +94,7 @@ private:
         WallpaperNext,
         WallpaperSelectIndex,
         WallpaperApply,
-        WallpaperBrowse,
+        WallpaperPickFolder,
         HomeClockSelectStyle,
         AddWithStyle,
         AddMusicWidget,
@@ -173,9 +173,9 @@ private:
     void NavigateWallpaper(int delta);
     void SelectWallpaperIndex(int index);
     bool ApplySelectedWallpaper();
-    void BrowseCustomWallpaper();
-    void LoadCustomWallpapers(std::vector<std::wstring>& outPaths) const;
-    void SaveCustomWallpapers() const;
+    void PickWallpaperFolder();
+    void LoadWallpaperFolder();
+    void SaveWallpaperFolder() const;
 
     void DrawHomeIcon(ID2D1RenderTarget* rt, float cx, float cy, ID2D1Brush* brush);
     void DrawGridIcon(ID2D1RenderTarget* rt, float cx, float cy, ID2D1Brush* brush);
@@ -259,11 +259,13 @@ private:
         bool isCustom = false;
     };
     std::vector<WallpaperEntry> wallpapers_;
+    std::wstring wallpaperFolder_;
     std::wstring currentWallpaperPath_;
     int wallpaperIndex_ = 0;
     int prevWallpaperIndex_ = 0;
     float wallpaperSlideOffset_ = 0.0f;
     bool wallpapersLoaded_ = false;
+    bool wallpaperFolderLoaded_ = false;
     D2D1_RECT_F bannerRect_{};
     D2D1_POINT_2F lastMouseDip_{};
 
