@@ -5,6 +5,8 @@
 #include <pdhmsg.h>
 #include <winrt/Windows.Networking.Connectivity.h>
 #include <winrt/Windows.Devices.Radios.h>
+#include <winrt/Windows.Devices.Geolocation.h>
+#include <format>
 #include <winrt/Windows.Foundation.Collections.h>
 #include <winrt/Windows.Data.Json.h>
 #include <winrt/Windows.Web.Http.h>
@@ -34,6 +36,37 @@ std::wstring symbol(int code, bool day) {
     return L"☂";
 }
 
+using winrt::Windows::Data::Json::JsonObject;
+
+Forecast regionalForecast(const JsonObject& data) {
+    Forecast f;
+    auto now=data.GetNamedArray(L"current_condition").GetObjectAt(0);
+    auto days=data.GetNamedArray(L"weather");
+    auto today=days.GetObjectAt(0);
+    f.city=data.GetNamedArray(L"nearest_area").GetObjectAt(0).GetNamedArray(L"areaName")
+        .GetObjectAt(0).GetNamedString(L"value").c_str();
+    f.temp=std::wstring(now.GetNamedString(L"temp_C"))+L"°";
+    f.range=std::format(L"↑ {}°  ↓ {}°",today.GetNamedString(L"maxtempC").c_str(),
+                        today.GetNamedString(L"mintempC").c_str());
+    SYSTEMTIME local{};
+    GetLocalTime(&local);
+    // wttr.in supplies three-hour intervals.
+    for (int i=0;i<6;++i) {
+        int slot=(local.wHour+2)/3+i;
+        auto period=days.GetObjectAt(slot/8).GetNamedArray(L"hourly").GetObjectAt(slot%8);
+        int hour=std::stoi(period.GetNamedString(L"time").c_str())/100;
+        int code=std::stoi(period.GetNamedString(L"weatherCode").c_str());
+        f.hour[i]=std::format(L"{:02}",hour);
+        f.degrees[i]=std::wstring(period.GetNamedString(L"tempC"))+L"°";
+        if (code==113) f.icon[i]=hour>=6 && hour<18 ? L"☀" : L"☾";
+        else if (code==200 || code>=386) f.icon[i]=L"ϟ";
+        else if (code<=143 || code==248 || code==260) f.icon[i]=L"☁";
+        else if ((code>=323 && code<=350) || code==227 || code==230) f.icon[i]=L"❄";
+        else f.icon[i]=L"☂";
+    }
+    return f;
+}
+
 Forecast fetch(std::wstring city) {
     using namespace winrt::Windows;
     using Data::Json::JsonObject;
@@ -48,17 +81,43 @@ Forecast fetch(std::wstring city) {
         }
         return JsonObject::Parse(op.GetResults());
     };
-    auto geo = get(L"https://geocoding-api.open-meteo.com/v1/search?count=1&language=es&name=" +
-                   std::wstring(Foundation::Uri::EscapeComponent(city))).GetNamedArray(L"results").GetObjectAt(0);
-    auto data = get(L"https://api.open-meteo.com/v1/forecast?latitude=" + std::to_wstring(geo.GetNamedNumber(L"latitude")) +
-        L"&longitude=" + std::to_wstring(geo.GetNamedNumber(L"longitude")) +
+    std::wstring query=std::wstring(Foundation::Uri::EscapeComponent(city));
+    auto backup=[&] { return regionalForecast(get(L"https://wttr.in/"+query+L"?format=j1")); };
+    double lat=0,lon=0;
+    if (city.empty()) {
+        try {
+            using namespace Devices::Geolocation;
+            Geolocator locator;
+            locator.DesiredAccuracy(PositionAccuracy::Default);
+            auto position=locator.GetGeopositionAsync(std::chrono::minutes(15),std::chrono::seconds(6)).get();
+            auto point=position.Coordinate().Point().Position();
+            lat=point.Latitude;
+            lon=point.Longitude;
+            city=L"Mi ubicación";
+            query=std::format(L"{:.2f},{:.2f}",lat,lon);
+        } catch (const winrt::hresult_error&) {
+            // With no coordinates wttr.in estimates the region from the connection.
+            return backup();
+        }
+    } else {
+        try {
+            auto geo=get(L"https://geocoding-api.open-meteo.com/v1/search?count=1&language=es&name="+query)
+                .GetNamedArray(L"results").GetObjectAt(0);
+            lat=geo.GetNamedNumber(L"latitude");
+            lon=geo.GetNamedNumber(L"longitude");
+            city=geo.GetNamedString(L"name").c_str();
+        } catch (const std::exception&) { return backup(); }
+          catch (const winrt::hresult_error&) { return backup(); }
+    }
+    try {
+    auto data=get(std::format(L"https://api.open-meteo.com/v1/forecast?latitude={:.2f}&longitude={:.2f}",lat,lon)+
         L"&timezone=auto&current=temperature_2m&daily=temperature_2m_max,temperature_2m_min&hourly=temperature_2m,weather_code,is_day&forecast_days=2");
     auto now = data.GetNamedObject(L"current");
     auto daily = data.GetNamedObject(L"daily");
     auto hourly = data.GetNamedObject(L"hourly");
     auto deg = [](double t){ return std::to_wstring(std::lround(t)) + L"°"; };
     Forecast f;
-    f.city = geo.GetNamedString(L"name").c_str();
+    f.city = city;
     f.temp = deg(now.GetNamedNumber(L"temperature_2m"));
     f.range = L"↑ " + deg(daily.GetNamedArray(L"temperature_2m_max").GetNumberAt(0)) +
               L"  ↓ " + deg(daily.GetNamedArray(L"temperature_2m_min").GetNumberAt(0));
@@ -71,6 +130,8 @@ Forecast fetch(std::wstring city) {
                            hourly.GetNamedArray(L"is_day").GetNumberAt(j) != 0);
     }
     return f;
+    } catch (const std::exception&) { return backup(); }
+      catch (const winrt::hresult_error&) { return backup(); }
 }
 
 using Levels = std::array<int,4>;
@@ -330,7 +391,7 @@ void indicatorIcon(Canvas& c,Indicator id,float x,float y,float r) {
 INT_PTR CALLBACK cityDialog(HWND dlg,UINT msg,WPARAM wp,LPARAM lp) {
     if (msg==WM_INITDIALOG) {
         SetWindowLongPtrW(dlg,DWLP_USER,lp);
-        SetWindowTextW(dlg,L"Ciudad · Open-Meteo");
+        SetWindowTextW(dlg,L"Ciudad · Vacío para automático");
         auto edit=CreateWindowExW(WS_EX_CLIENTEDGE,L"EDIT",reinterpret_cast<std::wstring*>(lp)->c_str(),
             WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_AUTOHSCROLL,12,12,256,27,dlg,HMENU(100),nullptr,nullptr);
         SendMessageW(edit,EM_SETLIMITTEXT,80,0);
@@ -342,7 +403,7 @@ INT_PTR CALLBACK cityDialog(HWND dlg,UINT msg,WPARAM wp,LPARAM lp) {
     }
     if (msg==WM_COMMAND && LOWORD(wp)==IDOK) {
         wchar_t city[81]{};
-        if (GetDlgItemTextW(dlg,100,city,81)<2) return TRUE;
+        if (GetDlgItemTextW(dlg,100,city,81)==1) return TRUE;
         *reinterpret_cast<std::wstring*>(GetWindowLongPtrW(dlg,DWLP_USER))=city;
         EndDialog(dlg,IDOK);
         return TRUE;
@@ -462,7 +523,7 @@ void DrawPanel(ID2D1RenderTarget* rt,IDWriteFactory* dw,D2D1_RECT_F b,const Cloc
         auto& cache=forecasts[cfg.city];
         if (window) cache.refresh([city=cfg.city]{return fetch(city);},900000);
         auto& f=cache.value;
-        c.label(f.city.empty()?cfg.city:f.city,.05f,.15f,.68f,s*.11f,true);
+        c.label(f.city.empty()?(cfg.city.empty()?L"Mi ubicación":cfg.city):f.city,.05f,.15f,.68f,s*.11f,true);
         if (f.temp.empty()) {
             c.label(cache.failed?L"Clima no disponible":window?L"Consultando…":L"Clima",.5f,.46f,.96f,s*.14f);
             c.label(L"Pulsa para cambiar ciudad",.5f,.78f,.96f,s*.105f);

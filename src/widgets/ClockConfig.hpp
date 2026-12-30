@@ -181,7 +181,7 @@ struct ClockConfig {
     int clockFontSize = 0;
     std::wstring customFontFamily;
     Indicators indicators = kSystemIndicators;
-    std::wstring city = L"Bursa";
+    std::wstring city; // Empty selects automatic location.
     float opacity = 0.72f; // Background card opacity [0.25 .. 0.96]
     int gridCol = 0;
     int gridRow = 0;

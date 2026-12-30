@@ -178,6 +178,8 @@ bool ConfigStore::LoadFromFile(const std::wstring& path, std::vector<ClockConfig
                 }
                 if (valid && any) current.indicators = slots;
             } else if (key == "city") {
+                current.city = val == "Bursa" ? L"" : Utf8ToWide(val);
+            } else if (key == "weather_city") {
                 current.city = Utf8ToWide(val);
             } else if (key == "blur_bg") {
                 current.blurArtBackground = (val == "1" || val == "true");
@@ -285,7 +287,7 @@ bool ConfigStore::SaveToFile(const std::wstring& path, const std::vector<ClockCo
             for (auto slot : w.indicators) out << static_cast<int>(slot) << ' ';
             out << "\n";
         }
-        out << "city=" << WideToUtf8(w.city) << "\n";
+        out << "weather_city=" << WideToUtf8(w.city) << "\n";
         out << "blur_bg=" << (w.blurArtBackground ? 1 : 0) << "\n";
         out << "accent=" << WideToUtf8(accentBuf) << "\n";
         if (w.kind == WidgetKind::Clock) {
