@@ -1,5 +1,6 @@
 # VoidShell
-<img width="1919" height="1079" alt="image" src="https://github.com/user-attachments/assets/b537c59c-1124-4dca-8c5c-64b1848d4fdb" />
+
+<img width="1919" height="1079" alt="Captura de pantalla 2026-12-30 152623" src="https://github.com/user-attachments/assets/79504e94-8348-4a7e-9b58-cf154c88080d" />
 
 
 <img width="1919" height="1079" alt="image" src="https://github.com/user-attachments/assets/d6d213e6-c7c0-4c19-aa39-d9ae50b7c7e6" />
