@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <cstdint>
 #include <string>
+#include <array>
 
 namespace voidshell {
 
@@ -24,18 +25,26 @@ inline constexpr int kImageMinCells = 2;
 inline constexpr int kImageMaxCells = 4;   // Filas máximas
 inline constexpr int kImageMaxCols = 10;   // Columnas máximas
 
+enum class Indicator : int { Empty, Ram, Gpu, Internet, Bluetooth, Cpu, Battery1, Battery2, Battery3, Battery4, Count };
+inline constexpr const wchar_t* kIndicatorNames[] = {
+    L"Ocultar", L"RAM", L"GPU", L"Internet", L"Bluetooth", L"CPU",
+    L"Batería 1", L"Batería 2", L"Batería 3", L"Batería 4"
+};
+using Indicators = std::array<Indicator,4>;
+inline constexpr Indicators kSystemIndicators{Indicator::Ram, Indicator::Gpu, Indicator::Internet, Indicator::Bluetooth};
+
 enum class ClockStyle : int {
     Minimal = 0,
     Analog = 1,
     Split = 2,
     Neon = 3,
-    SplitXL = 4
+    SplitXL = 4, Dial, Batteries, Weather
 };
 
 enum class MusicStyle : int {
     ClassicDark = 0,
     SplitLight = 1,
-    PanoramicDark = 2
+    PanoramicDark = 2, Solid
 };
 
 inline constexpr const wchar_t* WidgetKindId(WidgetKind kind) noexcept {
@@ -75,6 +84,9 @@ inline constexpr int kAccentPaletteCount = static_cast<int>(sizeof(kAccentPalett
 
 inline constexpr const wchar_t* ClockStyleName(ClockStyle style) noexcept {
     switch (style) {
+    case ClockStyle::Dial: return L"Esfera";
+    case ClockStyle::Batteries: return L"Sistema";
+    case ClockStyle::Weather: return L"Clima";
     case ClockStyle::Minimal: return L"Minimal";
     case ClockStyle::Analog:  return L"Analógico";
     case ClockStyle::Split:   return L"Split";
@@ -86,6 +98,9 @@ inline constexpr const wchar_t* ClockStyleName(ClockStyle style) noexcept {
 
 inline constexpr const wchar_t* ClockStyleId(ClockStyle style) noexcept {
     switch (style) {
+    case ClockStyle::Dial: return L"Dial";
+    case ClockStyle::Batteries: return L"Batteries";
+    case ClockStyle::Weather: return L"Weather";
     case ClockStyle::Minimal: return L"minimal";
     case ClockStyle::Analog:  return L"analog";
     case ClockStyle::Split:   return L"split";
@@ -96,6 +111,9 @@ inline constexpr const wchar_t* ClockStyleId(ClockStyle style) noexcept {
 }
 
 inline ClockStyle ParseClockStyle(const std::wstring& value) noexcept {
+    if (value == L"Dial") return ClockStyle::Dial;
+    if (value == L"Batteries") return ClockStyle::Batteries;
+    if (value == L"Weather") return ClockStyle::Weather;
     if (value == L"analog") return ClockStyle::Analog;
     if (value == L"split")  return ClockStyle::Split;
     if (value == L"neon")   return ClockStyle::Neon;
@@ -104,18 +122,21 @@ inline ClockStyle ParseClockStyle(const std::wstring& value) noexcept {
 }
 
 inline constexpr const wchar_t* MusicStyleName(MusicStyle style) noexcept {
+    if (style == MusicStyle::Solid) return L"Color de portada";
     if (style == MusicStyle::SplitLight) return L"Split Claro";
     if (style == MusicStyle::PanoramicDark) return L"Panorámico";
     return L"Clásico";
 }
 
 inline constexpr const wchar_t* MusicStyleId(MusicStyle style) noexcept {
+    if (style == MusicStyle::Solid) return L"solid";
     if (style == MusicStyle::SplitLight) return L"split_light";
     if (style == MusicStyle::PanoramicDark) return L"panoramic_dark";
     return L"classic_dark";
 }
 
 inline MusicStyle ParseMusicStyle(const std::wstring& value) noexcept {
+    if (value == L"solid") return MusicStyle::Solid;
     if (value == L"split_light") return MusicStyle::SplitLight;
     if (value == L"panoramic_dark") return MusicStyle::PanoramicDark;
     return MusicStyle::ClassicDark;
@@ -159,6 +180,8 @@ struct ClockConfig {
     int clockBorderWidth = 2;
     int clockFontSize = 0;
     std::wstring customFontFamily;
+    Indicators indicators = kSystemIndicators;
+    std::wstring city = L"Bursa";
     float opacity = 0.72f; // Background card opacity [0.25 .. 0.96]
     int gridCol = 0;
     int gridRow = 0;

@@ -1,4 +1,5 @@
 #include "widgets/MusicWidget.hpp"
+#include "widgets/Cards.hpp"
 
 #include <shellapi.h>
 
@@ -17,6 +18,7 @@ enum MusicMenuCmd : UINT {
     kCmdStyleClassic = 5,
     kCmdStyleSplitLight = 6,
     kCmdStylePanoramic = 8,
+    kCmdStyleSolid = 1010,
     kCmdToggleBlur = 7,
     kCmdPlayPause = 10,
     kCmdPrev = 11,
@@ -549,6 +551,10 @@ void MusicWidget::DrawMusicCard(
         return;
     }
 
+    if (config.musicStyle == MusicStyle::Solid) {
+        DrawSolidPlayer(rt, dwriteFactory, bounds, media, artBitmap);
+        return;
+    }
     const MusicLayout l = ComputeLayout(bounds, config.musicStyle, config.gridCols, config.gridRows);
     const float cw = l.card.right - l.card.left;
     const float ch = l.card.bottom - l.card.top;
@@ -1435,6 +1441,8 @@ void MusicWidget::OnRender(ID2D1DCRenderTarget* rt, float width, float height) {
 }
 
 int MusicWidget::HitTestControl(POINT clientPt) const noexcept {
+    if (config_.musicStyle == MusicStyle::Solid)
+        return clientPt.x >= width()*0.7f ? kCtrlPlayPause : kCtrlNone;
     const MusicLayout l = ComputeLayout(
         D2D1::RectF(0.0f, 0.0f, static_cast<float>(width()), static_cast<float>(height())),
         config_.musicStyle,
@@ -1534,9 +1542,11 @@ void MusicWidget::OnContextMenu(POINT screenPt) {
     ::AppendMenuW(styleMenu, MF_STRING | (config_.musicStyle == MusicStyle::ClassicDark ? MF_CHECKED : 0), kCmdStyleClassic, L"Clásico oscuro");
     ::AppendMenuW(styleMenu, MF_STRING | (config_.musicStyle == MusicStyle::SplitLight ? MF_CHECKED : 0), kCmdStyleSplitLight, L"Split claro");
     ::AppendMenuW(styleMenu, MF_STRING | (config_.musicStyle == MusicStyle::PanoramicDark ? MF_CHECKED : 0), kCmdStylePanoramic, L"Panorámico");
+    ::AppendMenuW(styleMenu, MF_STRING | (config_.musicStyle == MusicStyle::Solid ? MF_CHECKED : 0), kCmdStyleSolid, L"Color de portada");
     ::AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(styleMenu), L"Estilo de reproductor");
 
-    ::AppendMenuW(menu, MF_STRING | (config_.blurArtBackground ? MF_CHECKED : 0), kCmdToggleBlur, L"Fondo difuminado (portada)");
+    if (config_.musicStyle != MusicStyle::Solid)
+        ::AppendMenuW(menu, MF_STRING | (config_.blurArtBackground ? MF_CHECKED : 0), kCmdToggleBlur, L"Fondo difuminado (portada)");
     ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     ::AppendMenuW(menu, MF_STRING, kCmdPlayPause, L"Reproducir / Pausar");
     ::AppendMenuW(menu, MF_STRING, kCmdPrev, L"Anterior");
@@ -1580,6 +1590,9 @@ void MusicWidget::OnContextMenu(POINT screenPt) {
         break;
     case kCmdStylePanoramic:
         config_.musicStyle = MusicStyle::PanoramicDark; Render(); NotifyConfigChanged();
+        break;
+    case kCmdStyleSolid:
+        config_.musicStyle = MusicStyle::Solid; Render(); NotifyConfigChanged();
         break;
     case kCmdToggleBlur:
         config_.blurArtBackground = !config_.blurArtBackground; Render(); NotifyConfigChanged();

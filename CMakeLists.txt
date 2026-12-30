@@ -21,6 +21,7 @@ add_executable(VoidShell WIN32
     src/widgets/AppWidget.cpp
     src/widgets/CalendarWidget.cpp
     src/widgets/ClockWidget.cpp
+    src/widgets/Cards.cpp
     src/widgets/ImageWidget.cpp
     src/widgets/MusicWidget.cpp
 )
@@ -68,5 +69,6 @@ target_link_libraries(VoidShell PRIVATE
     ole32
     shell32
     windowscodecs
+    pdh
     windowsapp
 )

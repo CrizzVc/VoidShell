@@ -126,6 +126,8 @@ private:
         SizeSlider,
         SizeColsSlider,
         SizeRowsSlider,
+        ChooseIndicators,
+        ChooseCity,
         Toggle24Hour,
         ToggleSeconds,
         ToggleDate,

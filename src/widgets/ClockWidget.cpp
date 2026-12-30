@@ -1,4 +1,5 @@
 #include "widgets/ClockWidget.hpp"
+#include "widgets/Cards.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -206,6 +207,10 @@ void ClockWidget::DrawClockCard(
         return;
     }
 
+    if (config.style >= ClockStyle::Dial) {
+        DrawPanel(rt, dwriteFactory, bounds, config, nullptr);
+        return;
+    }
     const float width = bounds.right - bounds.left;
     const float height = bounds.bottom - bounds.top;
     if (width <= 8.0f || height <= 8.0f) {
@@ -569,6 +574,10 @@ void ClockWidget::NotifyConfigChanged() {
 }
 
 void ClockWidget::OnRender(ID2D1DCRenderTarget* rt, float width, float height) {
+    if (config_.style >= ClockStyle::Dial) {
+        DrawPanel(rt, dwriteFactory(), D2D1::RectF(0,0,width,height), config_, hwnd());
+        return;
+    }
     DrawClockCard(
         rt,
         dwriteFactory(),
@@ -582,6 +591,13 @@ void ClockWidget::OnRender(ID2D1DCRenderTarget* rt, float width, float height) {
 }
 
 void ClockWidget::OnClick(POINT /*clientPt*/) {
+    if (config_.style >= ClockStyle::Dial) {
+        if (config_.style == ClockStyle::Weather && EditCity(hwnd(), config_.city)) {
+            NotifyConfigChanged();
+            Render();
+        }
+        return;
+    }
     config_.use24Hour = !config_.use24Hour;
     timeSnapshot_ = CaptureLocalTime(config_.use24Hour);
     Render();
@@ -612,14 +628,17 @@ void ClockWidget::OnContextMenu(POINT screenPt) {
     ::AppendMenuW(styleMenu, MF_STRING | (config_.style == ClockStyle::SplitXL ? MF_CHECKED : 0), kCmdStyleSplitXL, L"Split XL");
     ::AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(styleMenu), L"Estilo de diseño");
 
-    ::AppendMenuW(menu, MF_STRING | (config_.use24Hour ? MF_CHECKED : 0), kCmdToggleFormat, L"Formato 24 horas");
-    ::AppendMenuW(
+    if (config_.style < ClockStyle::Dial)
+        ::AppendMenuW(menu, MF_STRING | (config_.use24Hour ? MF_CHECKED : 0), kCmdToggleFormat, L"Formato 24 horas");
+    if (config_.style <= ClockStyle::Dial) ::AppendMenuW(
         menu,
         config_.style == ClockStyle::SplitXL ? MF_STRING | MF_GRAYED : MF_STRING | (config_.showSeconds ? MF_CHECKED : 0),
         kCmdToggleSeconds,
         config_.style == ClockStyle::SplitXL ? L"Segundos no disponibles en Split XL" : L"Mostrar segundos"
     );
-    ::AppendMenuW(menu, MF_STRING | (config_.showDate ? MF_CHECKED : 0), kCmdToggleDate, L"Mostrar fecha");
+    if (config_.style >= ClockStyle::Dial)
+        ::AppendMenuW(menu, MF_STRING | (config_.blurArtBackground ? MF_CHECKED : 0), kCmdToggleDate, L"Fondo difuminado");
+    else ::AppendMenuW(menu, MF_STRING | (config_.showDate ? MF_CHECKED : 0), kCmdToggleDate, L"Mostrar fecha");
     ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
     HMENU posMenu = ::CreatePopupMenu();
@@ -695,7 +714,11 @@ void ClockWidget::OnContextMenu(POINT screenPt) {
         config_.showSeconds = !config_.showSeconds; Render(); NotifyConfigChanged();
         break;
     case kCmdToggleDate:
-        config_.showDate = !config_.showDate; Render(); NotifyConfigChanged();
+        if (config_.style >= ClockStyle::Dial) {
+            config_.blurArtBackground = !config_.blurArtBackground;
+            if (config_.blurArtBackground) config_.showBackground = true;
+        } else config_.showDate = !config_.showDate;
+        Render(); NotifyConfigChanged();
         break;
     case kCmdForceResolve:
         if (onForceResolve_) onForceResolve_();

@@ -545,7 +545,18 @@ std::uint32_t VoidShellApp::AddNewWidget(WidgetKind kind, ClockStyle initialStyl
         cfg.style = initialStyle;
         cfg.accentRgb = kAccentPalette[static_cast<int>(initialStyle) % kAccentPaletteCount].rgb;
         cfg.opacity = 0.72f;
-        if (initialStyle == ClockStyle::SplitXL) {
+        if (initialStyle >= ClockStyle::Dial) {
+            std::swprintf(nameBuf, 64, L"%s %u", ClockStyleName(initialStyle), cfg.id);
+            cfg.accentRgb = 0x383838;
+            cfg.opacity = 0.96f;
+            cfg.showBorder = false;
+            cfg.gridCols = initialStyle == ClockStyle::Dial ? 2 : 4;
+            if (initialStyle == ClockStyle::Batteries) {
+                cfg.gridCols = 3;
+                cfg.indicators = kSystemIndicators;
+            }
+            cfg.gridRows = 2;
+        } else if (initialStyle == ClockStyle::SplitXL) {
             cfg.gridCols = 3;
             cfg.gridRows = 1;
             cfg.showSeconds = false;

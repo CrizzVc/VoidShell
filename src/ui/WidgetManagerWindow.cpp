@@ -1,4 +1,5 @@
 #include "ui/WidgetManagerWindow.hpp"
+#include "widgets/Cards.hpp"
 
 #include <commdlg.h>
 #include <dwmapi.h>
@@ -1066,7 +1067,7 @@ void WidgetManagerWindow::UpdateHover(D2D1_POINT_2F pt) {
         hoveredId_ = id;
         hoveredValue_ = value;
         if (page_ == Page::Home && kind == HitKind::AddMusicWidget) {
-            homeMusicStyle_ = static_cast<MusicStyle>(std::clamp(value, 0, 2));
+            homeMusicStyle_ = static_cast<MusicStyle>(std::clamp(value, 0, 3));
         }
         ::SetCursor(::LoadCursorW(nullptr, kind != HitKind::None ? IDC_HAND : IDC_ARROW));
         Render();
@@ -1304,7 +1305,7 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
         PickWallpaperFolder();
         break;
     case HitKind::HomeClockSelectStyle:
-        homeClockStyle_ = static_cast<ClockStyle>(std::clamp(hit->value, 0, 4));
+        homeClockStyle_ = static_cast<ClockStyle>(std::clamp(hit->value, 0, 7));
         Render();
         break;
     case HitKind::AddWithStyle:
@@ -1519,10 +1520,14 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
         auto [ok, cfg] = findSelected();
         if (ok && callbacks_.onUpdateWidget) {
             cfg.style = static_cast<ClockStyle>(hit->value);
+            if (cfg.style >= ClockStyle::Dial) {
+                cfg.gridCols = cfg.style == ClockStyle::Dial ? 2 : (cfg.style == ClockStyle::Batteries ? 3 : 4);
+                cfg.gridRows = 2;
+            }
             if (cfg.style == ClockStyle::SplitXL) {
                 cfg.showSeconds = false;
             }
-            callbacks_.onUpdateWidget(cfg, false);
+            callbacks_.onUpdateWidget(cfg, cfg.style >= ClockStyle::Dial);
             Render();
         }
         break;
@@ -1583,6 +1588,47 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
     case HitKind::SizeRowsSlider:
         ApplyDiscreteSliderAt(hit->kind, pt.x);
         break;
+    case HitKind::ChooseIndicators: {
+        auto [ok, cfg] = findSelected();
+        if (!ok || !callbacks_.onUpdateWidget) break;
+        HMENU menu = CreatePopupMenu();
+        constexpr int count = static_cast<int>(Indicator::Count);
+        auto& slots = cfg.indicators;
+        const bool last = std::count(slots.begin(),slots.end(),Indicator::Empty) == 3;
+        for (int i=0; i<4; ++i) {
+            HMENU choices = CreatePopupMenu();
+            int current = static_cast<int>(slots[i]);
+            for (int j=0; j<count; ++j) {
+                UINT flags = MF_STRING;
+                if (j == current) flags |= MF_CHECKED;
+                if (!j && last && current) flags |= MF_GRAYED;
+                AppendMenuW(choices,flags,1+i*count+j,kIndicatorNames[j]);
+            }
+            auto name = std::to_wstring(i+1) + L" · " + (current ? kIndicatorNames[current] : L"Oculto");
+            AppendMenuW(menu,MF_POPUP,reinterpret_cast<UINT_PTR>(choices),name.c_str());
+        }
+        POINT cursor{};
+        GetCursorPos(&cursor);
+        int choice = TrackPopupMenu(menu,TPM_RETURNCMD|TPM_NONOTIFY,cursor.x,cursor.y,0,hwnd_,nullptr);
+        DestroyMenu(menu);
+        if (!choice) break;
+        int index = (choice-1)/count;
+        auto next = static_cast<Indicator>((choice-1)%count);
+        auto other = std::find(slots.begin(),slots.end(),next);
+        if (next != Indicator::Empty && other != slots.end()) *other = slots[index];
+        slots[index] = next;
+        callbacks_.onUpdateWidget(cfg,false);
+        Render();
+        break;
+    }
+    case HitKind::ChooseCity: {
+        auto [ok, cfg] = findSelected();
+        if (ok && callbacks_.onUpdateWidget && EditCity(hwnd_,cfg.city)) {
+            callbacks_.onUpdateWidget(cfg,false);
+            Render();
+        }
+        break;
+    }
     case HitKind::Toggle24Hour: {
         auto [ok, cfg] = findSelected();
         if (ok && callbacks_.onUpdateWidget) {
@@ -1641,6 +1687,7 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
         auto [ok, cfg] = findSelected();
         if (ok && callbacks_.onUpdateWidget) {
             cfg.blurArtBackground = !cfg.blurArtBackground;
+            if (cfg.kind == WidgetKind::Clock && cfg.blurArtBackground) cfg.showBackground = true;
             callbacks_.onUpdateWidget(cfg, false);
             Render();
         }
@@ -2252,14 +2299,14 @@ void WidgetManagerWindow::DrawHomePage(
     const float col3X = col2X + col2W + colGap;
 
     // --- Column 1: Relojes (2 live preview cards + 5 style chips + "+ Agregar Reloj" pill) ---
-    DrawTextStr(rt, L"Relojes ›", colTitleFmt.Get(), D2D1::RectF(col1X, y, col1X + col1W, y + 24.0f), textMain.Get());
+    DrawTextStr(rt, L"Relojes y tarjetas ›", colTitleFmt.Get(), D2D1::RectF(col1X, y, col1X + col1W, y + 24.0f), textMain.Get());
     const float clockCardsY = y + 30.0f;
     const float clockCardGap = 12.0f;
     const float clockCardW = (col1W - clockCardGap) * 0.5f;
-    const float clockCardH = 148.0f;
+    const float clockCardH = 119.0f;
 
     const int primaryStyleIdx = static_cast<int>(homeClockStyle_);
-    const int secondaryStyleIdx = (primaryStyleIdx + 1) % 5;
+    const int secondaryStyleIdx = (primaryStyleIdx + 1) % 8;
     const int shownClockStyles[2] = { primaryStyleIdx, secondaryStyleIdx };
 
     for (int i = 0; i < 2; ++i) {
@@ -2274,7 +2321,11 @@ void WidgetManagerWindow::DrawHomePage(
 
         ClockConfig previewCfg{};
         previewCfg.style = st;
-        previewCfg.accentRgb = kAccentPalette[styleIdx].rgb;
+        if (st == ClockStyle::Batteries) {
+            previewCfg.indicators = kSystemIndicators;
+            previewCfg.gridCols = 3;
+        }
+        previewCfg.accentRgb = styleIdx >= 5 ? 0x383838 : kAccentPalette[styleIdx].rgb;
         previewCfg.opacity = 0.90f;
         if (st == ClockStyle::SplitXL) {
             previewCfg.gridCols = 3;
@@ -2290,13 +2341,13 @@ void WidgetManagerWindow::DrawHomePage(
         hitRegions_.push_back({ cRect, HitKind::AddWithStyle, 0, styleIdx });
     }
 
-    // 5 style selector chips below the 2 preview cards
+    // 8 style selector chips below the 2 preview cards
     const float chipsY = clockCardsY + clockCardH + 10.0f;
     const float chipGap = 5.0f;
-    const float chipW = (col1W - chipGap * 4.0f) / 5.0f;
-    const wchar_t* shortClockNames[5] = { L"Minimal", L"Analóg.", L"Split", L"Anillo", L"XL" };
-    for (int i = 0; i < 5; ++i) {
-        const D2D1_RECT_F chRect = D2D1::RectF(col1X + i * (chipW + chipGap), chipsY, col1X + i * (chipW + chipGap) + chipW, chipsY + 26.0f);
+    const float chipW = (col1W - chipGap * 3.0f) / 4.0f;
+    const wchar_t* shortClockNames[8] = { L"Minimal", L"Analóg.", L"Split", L"Anillo", L"XL", L"Esfera", L"Sistema", L"Clima" };
+    for (int i = 0; i < 8; ++i) {
+        const D2D1_RECT_F chRect = D2D1::RectF(col1X + (i%4) * (chipW + chipGap), chipsY + (i/4)*29, col1X + (i%4) * (chipW + chipGap) + chipW, chipsY + (i/4)*29 + 26.0f);
         const bool selectedChip = (i == primaryStyleIdx);
         const bool chHov = (hoveredKind_ == HitKind::HomeClockSelectStyle && hoveredValue_ == i);
         rt->FillRoundedRectangle(D2D1::RoundedRect(chRect, 13.0f, 13.0f), selectedChip ? pillBg.Get() : (chHov ? cardHov.Get() : chipBg.Get()));
@@ -2305,13 +2356,13 @@ void WidgetManagerWindow::DrawHomePage(
         hitRegions_.push_back({ chRect, HitKind::HomeClockSelectStyle, 0, i });
     }
 
-    // Wide pill CTA button ("+ Agregar Reloj · <Style>")
-    const float ctaY = chipsY + 34.0f;
+    // Wide pill CTA button ("+ Agregar · <Style>")
+    const float ctaY = chipsY + 63.0f;
     const D2D1_RECT_F clockCta = D2D1::RectF(col1X, ctaY, col1X + col1W, ctaY + 36.0f);
     const bool ctaHov = (hoveredKind_ == HitKind::AddWithStyle && hoveredValue_ == primaryStyleIdx);
     rt->FillRoundedRectangle(D2D1::RoundedRect(clockCta, 18.0f, 18.0f), ctaHov ? pillHov.Get() : cardHov.Get());
     rt->DrawRoundedRectangle(D2D1::RoundedRect(clockCta, 18.0f, 18.0f), ctaHov ? accent.Get() : border.Get(), 1.2f);
-    const std::wstring clockBtnText = std::wstring(L"+ Agregar Reloj · ") + ClockStyleName(homeClockStyle_);
+    const std::wstring clockBtnText = std::wstring(L"+ Agregar · ") + ClockStyleName(homeClockStyle_);
     DrawTextStr(rt, clockBtnText, pillFmt.Get(), clockCta, ctaHov ? whiteBrush.Get() : textMain.Get());
     hitRegions_.push_back({ clockCta, HitKind::AddWithStyle, 0, primaryStyleIdx });
 
@@ -2356,14 +2407,14 @@ void WidgetManagerWindow::DrawHomePage(
 
     // 3 stacked pill rows for Music styles (Frieren-style dark ink + frosted white + outlined glass pills)
     const float pillsStartY = musicPrevY + musicPrevH + 12.0f;
-    const float mPillH = 38.0f;
-    const float mPillGap = 10.0f;
-    const D2D1::ColorF musicPillTints[3] = {
+    const float mPillH = 30.0f;
+    const float mPillGap = 6.0f;
+    const D2D1::ColorF musicPillTints[4] = {
         D2D1::ColorF(0.067f, 0.086f, 0.118f, 0.92f),
         D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.78f),
-        D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.36f)
+        D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.36f), D2D1::ColorF(0x383838u)
     };
-    for (int m = 0; m < 3; ++m) {
+    for (int m = 0; m < 4; ++m) {
         const float py = pillsStartY + static_cast<float>(m) * (mPillH + mPillGap);
         const D2D1_RECT_F pRect = D2D1::RectF(col2X, py, col2X + col2W, py + mPillH);
         const bool isHov = (hoveredKind_ == HitKind::AddMusicWidget && hoveredValue_ == m);
@@ -2945,11 +2996,11 @@ void WidgetManagerWindow::DrawEditWidgetPage(
         y += 124.0f;
     } else if (isMusic) {
         const float gap = 14.0f;
-        const float styleCardW = (contentW - gap * 2.0f) / 3.0f;
+        const float styleCardW = (contentW - gap * 3.0f) / 4.0f;
         const float styleCardH = 104.0f;
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < 4; ++i) {
             const auto mStyle = static_cast<MusicStyle>(i);
-            const D2D1_RECT_F sRect = D2D1::RectF(left + i * (styleCardW + gap), y, left + i * (styleCardW + gap) + styleCardW, y + styleCardH);
+            const D2D1_RECT_F sRect = D2D1::RectF(left + (i%4) * (styleCardW + gap), y + (i/4)*60, left + (i%4) * (styleCardW + gap) + styleCardW, y + (i/4)*60 + styleCardH);
             const bool isActive = (selected.musicStyle == mStyle);
             const bool isHov = (hoveredKind_ == HitKind::MusicStyleOption && hoveredValue_ == i);
 
@@ -2982,11 +3033,11 @@ void WidgetManagerWindow::DrawEditWidgetPage(
         y += 30.0f;
     } else {
         const float gap = 14.0f;
-        const float styleCardW = (contentW - gap * 4.0f) / 5.0f;
-        const float styleCardH = 104.0f;
-        for (int i = 0; i < 5; ++i) {
+        const float styleCardW = (contentW - gap * 3.0f) / 4.0f;
+        const float styleCardH = 54.0f;
+        for (int i = 0; i < 8; ++i) {
             const auto style = static_cast<ClockStyle>(i);
-            const D2D1_RECT_F sRect = D2D1::RectF(left + i * (styleCardW + gap), y, left + i * (styleCardW + gap) + styleCardW, y + styleCardH);
+            const D2D1_RECT_F sRect = D2D1::RectF(left + (i%4) * (styleCardW + gap), y + (i/4)*60, left + (i%4) * (styleCardW + gap) + styleCardW, y + (i/4)*60 + styleCardH);
             const bool isActive = (selected.style == style);
             const bool isHov = (hoveredKind_ == HitKind::StyleOption && hoveredValue_ == i);
 
@@ -2995,6 +3046,11 @@ void WidgetManagerWindow::DrawEditWidgetPage(
 
             ClockConfig thumbCfg = selected;
             thumbCfg.style = style;
+            if (style == ClockStyle::Batteries && selected.style != style) {
+                thumbCfg.indicators = kSystemIndicators;
+                thumbCfg.gridCols = 3;
+                thumbCfg.gridRows = 2;
+            }
             thumbCfg.opacity = 0.85f;
             thumbCfg.showDate = false;
             ClockWidget::DrawClockCard(
@@ -3011,7 +3067,7 @@ void WidgetManagerWindow::DrawEditWidgetPage(
             DrawTextStr(rt, ClockStyleName(style), lblFmt.Get(), D2D1::RectF(sRect.left, sRect.bottom - 24.0f, sRect.right, sRect.bottom - 4.0f), isActive ? textMain.Get() : textSub.Get());
             hitRegions_.push_back({ sRect, HitKind::StyleOption, selected.id, i });
         }
-        y += styleCardH + 20.0f;
+        y += styleCardH + 80.0f;
     }
 
     // Accent (solo relojes) + Opacity
@@ -3193,7 +3249,7 @@ void WidgetManagerWindow::DrawEditWidgetPage(
                 const wchar_t* label;
                 bool on;
             };
-            const ToggleItem toggles[5] = {
+            ToggleItem toggles[5] = {
                 { HitKind::Toggle24Hour,         L"24 h",     selected.use24Hour },
                 { isSplitXL ? HitKind::CycleClockBorderWidth : HitKind::ToggleSeconds,
                   isSplitXL ? L"Grosor" : L"Segundos",
@@ -3202,12 +3258,22 @@ void WidgetManagerWindow::DrawEditWidgetPage(
                 { HitKind::ToggleShowBorder,     L"Borde",    selected.showBorder },
                 { HitKind::ToggleShowBackground, L"Fondo",    selected.showBackground }
             };
+            if (selected.style >= ClockStyle::Dial) {
+                toggles[0] = { HitKind::ChooseCity, L"Ciudad", false };
+                if (selected.style == ClockStyle::Batteries)
+                    toggles[0] = { HitKind::ChooseIndicators, L"Indicadores", false };
+                toggles[2] = { HitKind::ToggleBlurBg, L"Blur", selected.blurArtBackground };
+            }
             const float tgGap = 8.0f;
             const float firstRowW = (halfW - tgGap * 2.0f) / 3.0f;
             const float secondRowW = (halfW - tgGap) / 2.0f;
             for (int i = 0; i < 5; ++i) {
+                if (selected.style >= ClockStyle::Dial &&
+                    ((i == 0 && selected.style == ClockStyle::Dial) ||
+                     (i == 1 && selected.style != ClockStyle::Dial))) continue;
                 const bool firstRow = i < 3;
-                const float tgW = firstRow ? firstRowW : secondRowW;
+                const float tgW = (i == 0 && selected.style == ClockStyle::Batteries)
+                    ? 2*firstRowW+tgGap : (firstRow ? firstRowW : secondRowW);
                 const float x = firstRow
                     ? opLeft + i * (tgW + tgGap)
                     : opLeft + (i - 3) * (tgW + tgGap);
@@ -3225,6 +3291,8 @@ void WidgetManagerWindow::DrawEditWidgetPage(
                 DrawTextStr(rt, toggleLabel, lblFmt.Get(), r, toggles[i].on ? textMain.Get() : textSub.Get());
                 hitRegions_.push_back({ r, toggles[i].kind, selected.id, 0 });
             }
+        } else if (isMusic && selected.musicStyle == MusicStyle::Solid) {
+            DrawTextStr(rt, L"Color automático de la portada", backFmt.Get(), D2D1::RectF(opLeft, y, right, y + 48.0f), textSub.Get());
         } else if (isMusic) {
             DrawTextStr(rt, L"FONDO Y APARIENCIA", secFmt.Get(), D2D1::RectF(opLeft, y, right, y + 18.0f), textSub.Get());
             const D2D1_RECT_F blurToggle = D2D1::RectF(opLeft, y + 24.0f, right, y + 56.0f);

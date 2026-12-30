@@ -156,8 +156,26 @@ bool ConfigStore::LoadFromFile(const std::wstring& path, std::vector<ClockConfig
                 current.name = Utf8ToWide(val);
             } else if (key == "style") {
                 current.style = ParseClockStyle(Utf8ToWide(val));
+                if (current.style == ClockStyle::Batteries)
+                    current.indicators = {Indicator::Battery1, Indicator::Battery2, Indicator::Battery3, Indicator::Battery4};
             } else if (key == "music_style") {
                 current.musicStyle = ParseMusicStyle(Utf8ToWide(val));
+            } else if (key == "indicators") {
+                std::istringstream values(val);
+                Indicators slots{};
+                bool valid = true, any = false;
+                for (auto& slot : slots) {
+                    int id;
+                    if (!(values >> id) || id < 0 || id >= static_cast<int>(Indicator::Count)) {
+                        valid = false;
+                        break;
+                    }
+                    slot = static_cast<Indicator>(id);
+                    any |= id != 0;
+                }
+                if (valid && any) current.indicators = slots;
+            } else if (key == "city") {
+                current.city = Utf8ToWide(val);
             } else if (key == "blur_bg") {
                 current.blurArtBackground = (val == "1" || val == "true");
             } else if (key == "accent") {
@@ -259,6 +277,12 @@ bool ConfigStore::SaveToFile(const std::wstring& path, const std::vector<ClockCo
         out << "name=" << WideToUtf8(w.name) << "\n";
         out << "style=" << WideToUtf8(ClockStyleId(w.style)) << "\n";
         out << "music_style=" << WideToUtf8(MusicStyleId(w.musicStyle)) << "\n";
+        if (w.kind == WidgetKind::Clock) {
+            out << "indicators=";
+            for (auto slot : w.indicators) out << static_cast<int>(slot) << ' ';
+            out << "\n";
+        }
+        out << "city=" << WideToUtf8(w.city) << "\n";
         out << "blur_bg=" << (w.blurArtBackground ? 1 : 0) << "\n";
         out << "accent=" << WideToUtf8(accentBuf) << "\n";
         if (w.kind == WidgetKind::Clock) {
