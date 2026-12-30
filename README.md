@@ -3,8 +3,11 @@
 
 <img width="1600" height="899" alt="image" src="https://github.com/user-attachments/assets/64a72b2a-1405-4981-9317-a811e0a92271" />
 
+<img width="1600" height="899" alt="image" src="https://github.com/user-attachments/assets/342f5578-0fd6-4940-ba4d-585da992dcd8" />
 
-<img width="1919" height="1079" alt="image" src="https://github.com/user-attachments/assets/ac239f41-57ee-40ad-9533-f9467befc3de" />
+
+<img width="1919" height="1079" alt="image" src="https://github.com/user-attachments/assets/562a1017-4b7f-44ef-8816-15faeb8b4684" />
+
 
 Aplicación nativa para Windows (**C++20 + Direct2D/DirectWrite + Win32 API**) que incrusta widgets interactivos directamente en la capa Z de los iconos del escritorio (`SHELLDLL_DefView` / `SysListView32`), comportándose como elementos de la cuadrícula sin tapar accesos directos ni aparecer en `Alt + Tab` o la barra de tareas.
 
