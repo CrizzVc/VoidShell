@@ -15,6 +15,7 @@
 #include "widgets/ClockConfig.hpp"
 #include "widgets/ClockWidget.hpp"
 #include "widgets/CalendarWidget.hpp"
+#include "widgets/AppWidget.hpp"
 #include "widgets/ImageWidget.hpp"
 #include "widgets/MusicWidget.hpp"
 
@@ -42,6 +43,7 @@ public:
         std::function<std::vector<ClockConfig>()> getWidgets;
         std::function<std::uint32_t(WidgetKind kind, ClockStyle initialStyle, MusicStyle initialMusicStyle)> onAddWidget;
         std::function<std::uint32_t(const std::wstring& imagePath)> onAddImageWidget;
+        std::function<std::uint32_t(const std::wstring& shortcutPath)> onAddAppWidget;
         std::function<void(const ClockConfig& updated, bool sizeChanged)> onUpdateWidget;
         std::function<void(std::uint32_t id)> onRemoveWidget;
         std::function<void()> onRemoveAllWidgets;
@@ -83,6 +85,13 @@ private:
         AddMusicWidget,
         AddImageWidget,
         AddCalendarWidget,
+        PickAppShortcut,
+        PickAppIcon,
+        PickAppBackground,
+        AppIconFitOption,
+        ToggleAppIconInset,
+        ClearAppIcon,
+        AddAppWidget,
         OpenEditWidget,
         DeleteWidget,
         StyleOption,

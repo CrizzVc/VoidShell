@@ -88,7 +88,11 @@ bool ConfigStore::Load(std::vector<ClockConfig>& outWidgets, std::uint32_t& outN
             current.opacity = std::clamp(current.opacity, 0.25f, 0.96f);
             current.clockBorderWidth = std::clamp(current.clockBorderWidth, 1, 10);
             current.clockFontSize = std::clamp(current.clockFontSize, 0, 200);
-            if (current.kind == WidgetKind::Image) {
+            if (current.kind == WidgetKind::App) {
+                current.gridCols = 1;
+                current.gridRows = 1;
+                current.showBorder = false;
+            } else if (current.kind == WidgetKind::Image) {
                 current.gridCols = std::clamp(current.gridCols, kImageMinCells, kImageMaxCols);
                 current.gridRows = std::clamp(current.gridRows, kImageMinCells, kImageMaxCells);
             } else {
@@ -192,6 +196,24 @@ bool ConfigStore::Load(std::vector<ClockConfig>& outWidgets, std::uint32_t& outN
                 current.imagePath = Utf8ToWide(val);
             } else if (key == "image_fit") {
                 current.imageFit = ParseImageFit(Utf8ToWide(val));
+            } else if (key == "app_target") {
+                current.appTargetPath = Utf8ToWide(val);
+            } else if (key == "app_arguments") {
+                current.appArguments = Utf8ToWide(val);
+            } else if (key == "app_working_directory") {
+                current.appWorkingDirectory = Utf8ToWide(val);
+            } else if (key == "app_background") {
+                current.appBackgroundRgb = static_cast<std::uint32_t>(std::stoul(val, nullptr, 16)) & 0xFFFFFFu;
+            } else if (key == "app_icon_path") {
+                current.appIconPath = Utf8ToWide(val);
+            } else if (key == "app_icon_image") {
+                current.appIconImagePath = Utf8ToWide(val);
+            } else if (key == "app_icon_fit") {
+                current.appIconFit = ParseImageFit(Utf8ToWide(val));
+            } else if (key == "app_icon_inset") {
+                current.appIconInset = (val == "1" || val == "true");
+            } else if (key == "app_icon_index") {
+                current.appIconIndex = std::stoi(val);
             }
         } catch (...) {
             // Keep default value for malformed fields.
@@ -263,6 +285,19 @@ bool ConfigStore::Save(const std::vector<ClockConfig>& widgets, std::uint32_t ne
         if (w.kind == WidgetKind::Image) {
             out << "image_path=" << WideToUtf8(w.imagePath) << "\n";
             out << "image_fit=" << WideToUtf8(ImageFitId(w.imageFit)) << "\n";
+        }
+        if (w.kind == WidgetKind::App) {
+            out << "app_target=" << WideToUtf8(w.appTargetPath) << "\n";
+            out << "app_arguments=" << WideToUtf8(w.appArguments) << "\n";
+            out << "app_working_directory=" << WideToUtf8(w.appWorkingDirectory) << "\n";
+            wchar_t appBackgroundBuf[16]{};
+            std::swprintf(appBackgroundBuf, sizeof(appBackgroundBuf) / sizeof(wchar_t), L"%06X", w.appBackgroundRgb & 0xFFFFFFu);
+            out << "app_background=" << WideToUtf8(appBackgroundBuf) << "\n";
+            out << "app_icon_path=" << WideToUtf8(w.appIconPath) << "\n";
+            out << "app_icon_image=" << WideToUtf8(w.appIconImagePath) << "\n";
+            out << "app_icon_fit=" << WideToUtf8(ImageFitId(w.appIconFit)) << "\n";
+            out << "app_icon_inset=" << (w.appIconInset ? 1 : 0) << "\n";
+            out << "app_icon_index=" << w.appIconIndex << "\n";
         }
         out << "\n";
     }

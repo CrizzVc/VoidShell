@@ -16,6 +16,7 @@
 #include "ui/TrayIcon.hpp"
 #include "ui/WidgetManagerWindow.hpp"
 #include "widgets/ClockConfig.hpp"
+#include "widgets/AppWidget.hpp"
 #include "widgets/ClockWidget.hpp"
 #include "widgets/CalendarWidget.hpp"
 #include "widgets/ImageWidget.hpp"
@@ -40,18 +41,21 @@ private:
         std::unique_ptr<CalendarWidget> calendar;
         std::unique_ptr<MusicWidget> music;
         std::unique_ptr<ImageWidget> image;
+        std::unique_ptr<AppWidget> app;
 
         LayeredWidget* base() const noexcept {
             if (clock) return clock.get();
             if (calendar) return calendar.get();
             if (music) return music.get();
-            return image.get();
+            if (image) return image.get();
+            return app.get();
         }
         const ClockConfig& config() const noexcept {
             if (clock) return clock->config();
             if (calendar) return calendar->config();
             if (music) return music->config();
-            return image->config();
+            if (image) return image->config();
+            return app->config();
         }
         HWND hwnd() const noexcept {
             return base() ? base()->hwnd() : nullptr;
@@ -64,18 +68,21 @@ private:
             if (calendar) calendar->SetGridCell(col, row);
             if (music) music->SetGridCell(col, row);
             if (image) image->SetGridCell(col, row);
+            if (app) app->SetGridCell(col, row);
         }
         void SetStatusInfo(const ClockStatusInfo& info) {
             if (clock) clock->SetStatusInfo(info);
             if (calendar) calendar->SetStatusInfo(info);
             if (music) music->SetStatusInfo(info);
             if (image) image->SetStatusInfo(info);
+            if (app) app->SetStatusInfo(info);
         }
         void SetConfig(const ClockConfig& cfg, bool redraw) {
             if (clock) clock->SetConfig(cfg, redraw);
             if (calendar) calendar->SetConfig(cfg, redraw);
             if (music) music->SetConfig(cfg, redraw);
             if (image) image->SetConfig(cfg, redraw);
+            if (app) app->SetConfig(cfg, redraw);
         }
         void StopAndDestroy() noexcept {
             if (clock) {
@@ -92,6 +99,9 @@ private:
             }
             if (image) {
                 image->Destroy();
+            }
+            if (app) {
+                app->Destroy();
             }
         }
     };
@@ -113,6 +123,7 @@ private:
     bool SpawnWidget(const ClockConfig& config, bool resolveCollisions);
     std::uint32_t AddNewWidget(WidgetKind kind, ClockStyle initialStyle, MusicStyle initialMusicStyle);
     std::uint32_t AddNewImageWidget(const std::wstring& imagePath);
+    std::uint32_t AddNewAppWidget(const std::wstring& shortcutPath);
     void UpdateWidgetConfig(const ClockConfig& updated, bool sizeChanged);
     void RemoveWidget(std::uint32_t id);
     void RemoveAllWidgets();

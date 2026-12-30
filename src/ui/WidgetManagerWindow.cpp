@@ -602,6 +602,79 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
             Render();
         }
         break;
+    case HitKind::AddAppWidget:
+        if (callbacks_.onAddAppWidget) {
+            const std::uint32_t newId = callbacks_.onAddAppWidget(L"");
+            if (newId != 0) {
+                selectedId_ = newId;
+                SetPage(Page::EditWidget);
+            }
+            Render();
+        }
+        break;
+    case HitKind::PickAppShortcut: {
+        auto [ok, cfg] = findSelected();
+        if (ok && cfg.kind == WidgetKind::App && callbacks_.onUpdateWidget) {
+            std::wstring path;
+            if (AppWidget::PickShortcutPath(hwnd_, path)) {
+                std::wstring error;
+                if (AppWidget::ResolveShortcut(path, cfg, &error)) {
+                    callbacks_.onUpdateWidget(cfg, false);
+                } else {
+                    ::MessageBoxW(hwnd_, error.c_str(), L"VoidShell — acceso directo", MB_ICONWARNING | MB_OK);
+                }
+            }
+            Render();
+        }
+        break;
+    }
+    case HitKind::PickAppIcon: {
+        auto [ok, cfg] = findSelected();
+        if (ok && cfg.kind == WidgetKind::App && callbacks_.onUpdateWidget) {
+            if (AppWidget::PickIconPath(hwnd_, cfg.appIconImagePath)) {
+                callbacks_.onUpdateWidget(cfg, false);
+            }
+            Render();
+        }
+        break;
+    }
+    case HitKind::PickAppBackground: {
+        auto [ok, cfg] = findSelected();
+        if (ok && cfg.kind == WidgetKind::App && callbacks_.onUpdateWidget &&
+            AppWidget::PickBackgroundColor(hwnd_, cfg.appBackgroundRgb)) {
+            callbacks_.onUpdateWidget(cfg, false);
+            Render();
+        }
+        break;
+    }
+    case HitKind::AppIconFitOption: {
+        auto [ok, cfg] = findSelected();
+        if (ok && cfg.kind == WidgetKind::App && callbacks_.onUpdateWidget &&
+            hit->value >= static_cast<int>(ImageFit::Cover) && hit->value <= static_cast<int>(ImageFit::Stretch)) {
+            cfg.appIconFit = static_cast<ImageFit>(hit->value);
+            callbacks_.onUpdateWidget(cfg, false);
+            Render();
+        }
+        break;
+    }
+    case HitKind::ToggleAppIconInset: {
+        auto [ok, cfg] = findSelected();
+        if (ok && cfg.kind == WidgetKind::App && callbacks_.onUpdateWidget) {
+            cfg.appIconInset = !cfg.appIconInset;
+            callbacks_.onUpdateWidget(cfg, false);
+            Render();
+        }
+        break;
+    }
+    case HitKind::ClearAppIcon: {
+        auto [ok, cfg] = findSelected();
+        if (ok && cfg.kind == WidgetKind::App && callbacks_.onUpdateWidget && !cfg.appIconImagePath.empty()) {
+            cfg.appIconImagePath.clear();
+            callbacks_.onUpdateWidget(cfg, false);
+            Render();
+        }
+        break;
+    }
     case HitKind::PickImage: {
         auto [ok, cfg] = findSelected();
         if (ok && cfg.kind == WidgetKind::Image && callbacks_.onUpdateWidget) {
@@ -1307,7 +1380,31 @@ void WidgetManagerWindow::DrawHomePage(
     DrawTextStr(rt, L"+ Agregar calendario", pillFmt.Get(), calendarPill, calendarHovered ? textMain.Get() : accent.Get());
     hitRegions_.push_back({ calendarRect, HitKind::AddCalendarWidget, 0, 0 });
 
-    const float totalHeight = (calendarY + scrollY_) + calendarCardH + 22.0f;
+    const float appY = calendarY + calendarCardH + 16.0f;
+    const float appCardH = 120.0f;
+    const D2D1_RECT_F appRect = D2D1::RectF(left, appY, right, appY + appCardH);
+    const bool appHovered = hoveredKind_ == HitKind::AddAppWidget;
+    rt->FillRoundedRectangle(D2D1::RoundedRect(appRect, 14.0f, 14.0f), appHovered ? cardHov.Get() : cardBg.Get());
+    rt->DrawRoundedRectangle(D2D1::RoundedRect(appRect, 14.0f, 14.0f), appHovered ? accent.Get() : border.Get(), appHovered ? 1.6f : 1.0f);
+
+    ClockConfig appPreviewCfg{};
+    appPreviewCfg.kind = WidgetKind::App;
+    appPreviewCfg.showBorder = false;
+    AppWidget::DrawAppCard(rt, dwriteFactory_,
+        D2D1::RectF(appRect.left + 18.0f, appRect.top + 16.0f, appRect.left + 106.0f, appRect.bottom - 16.0f),
+        appPreviewCfg, nullptr, false, false, false);
+    const float appInfoLeft = appRect.left + 126.0f;
+    DrawTextStr(rt, L"Acceso directo · 1×1", cardTitleFmt.Get(), D2D1::RectF(appInfoLeft, appRect.top + 18.0f, right - 18.0f, appRect.top + 42.0f), textMain.Get());
+    DrawTextStr(rt, L"Colócalo ahora y elige la aplicación después; también puedes soltar un .lnk y personalizar el icono.", descFmt.Get(),
+        D2D1::RectF(appInfoLeft, appRect.top + 44.0f, right - 18.0f, appRect.top + 82.0f), textSub.Get());
+    const D2D1_RECT_F appPill = D2D1::RectF(appInfoLeft, appRect.bottom - 38.0f, appInfoLeft + 164.0f, appRect.bottom - 12.0f);
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> appPillBg;
+    rt->CreateSolidColorBrush(appHovered ? D2D1::ColorF(0.38f, 0.65f, 0.98f, 0.95f) : D2D1::ColorF(0.38f, 0.65f, 0.98f, 0.18f), appPillBg.GetAddressOf());
+    rt->FillRoundedRectangle(D2D1::RoundedRect(appPill, 7.0f, 7.0f), appPillBg.Get());
+    DrawTextStr(rt, L"+ Agregar App vacío", pillFmt.Get(), appPill, appHovered ? textMain.Get() : accent.Get());
+    hitRegions_.push_back({ appRect, HitKind::AddAppWidget, 0, 0 });
+
+    const float totalHeight = (appY + scrollY_) + appCardH + 22.0f;
     maxScrollY_ = std::max(0.0f, totalHeight - h);
     scrollY_ = std::clamp(scrollY_, 0.0f, maxScrollY_);
 }
@@ -1435,6 +1532,18 @@ void WidgetManagerWindow::DrawActiveWidgetsPage(
                 false,
                 false
             );
+        } else if (item.kind == WidgetKind::App) {
+            auto appIcon = AppWidget::LoadIconBitmap(rt, item);
+            AppWidget::DrawAppCard(
+                rt,
+                dwriteFactory_,
+                D2D1::RectF(cRect.left + 28.0f, cRect.top + 18.0f, cRect.left + 126.0f, cRect.bottom - 18.0f),
+                item,
+                appIcon.Get(),
+                false,
+                false,
+                false
+            );
         } else {
             ClockWidget::DrawClockCard(
                 rt,
@@ -1464,6 +1573,9 @@ void WidgetManagerWindow::DrawActiveWidgetsPage(
             } else {
                 std::swprintf(meta1, 80, L"Imagen: %.50s", fileName.c_str());
             }
+        } else if (item.kind == WidgetKind::App) {
+            const std::wstring targetName = ImageWidget::FileNameFromPath(item.appTargetPath);
+            std::swprintf(meta1, 80, L"App: %.50s", targetName.empty() ? L"sin acceso directo" : targetName.c_str());
         } else {
             std::swprintf(meta1, 80, L"Estilo: %s", ClockStyleName(item.style));
         }
@@ -1531,6 +1643,7 @@ void WidgetManagerWindow::DrawEditWidgetPage(
 
     const bool isMusic = (selected.kind == WidgetKind::Music);
     const bool isImage = (selected.kind == WidgetKind::Image);
+    const bool isApp = (selected.kind == WidgetKind::App);
     const float pad = 30.0f;
     const float left = x0 + pad;
     const float right = x0 + w - pad;
@@ -1554,6 +1667,8 @@ void WidgetManagerWindow::DrawEditWidgetPage(
         std::swprintf(heading, 128, L"Editando %s  ·  Imagen (%d×%d)", selected.name.c_str(), selected.gridCols, selected.gridRows);
     } else if (isCalendar) {
         std::swprintf(heading, 128, L"Editando %s  ·  Calendario", selected.name.c_str());
+    } else if (isApp) {
+        std::swprintf(heading, 128, L"Editando %s  ·  App (1×1)", selected.name.c_str());
     } else {
         std::swprintf(heading, 128, L"Editando %s  ·  %s", selected.name.c_str(), ClockStyleName(selected.style));
     }
@@ -1592,6 +1707,9 @@ void WidgetManagerWindow::DrawEditWidgetPage(
         );
     } else if (isCalendar) {
         CalendarWidget::DrawCalendarCard(rt, dwriteFactory_, prevBounds, selected, false, false, false);
+    } else if (isApp) {
+        auto appIcon = AppWidget::LoadIconBitmap(rt, selected);
+        AppWidget::DrawAppCard(rt, dwriteFactory_, prevBounds, selected, appIcon.Get(), false, false, false);
     } else {
         ClockWidget::DrawClockCard(rt, dwriteFactory_, prevBounds, selected, time, false, false, false);
     }
@@ -1599,11 +1717,82 @@ void WidgetManagerWindow::DrawEditWidgetPage(
     float y = stageRect.bottom + 18.0f;
 
     const wchar_t* sectionTitle = isImage ? L"IMAGEN Y AJUSTE"
-        : (isCalendar ? L"VISTA DEL CALENDARIO" : L"ESTILO DE DISEÑO");
+        : (isApp ? L"ACCESO DIRECTO E ICONO"
+            : (isCalendar ? L"VISTA DEL CALENDARIO" : L"ESTILO DE DISEÑO"));
     DrawTextStr(rt, sectionTitle, secFmt.Get(), D2D1::RectF(left, y, right, y + 18.0f), textSub.Get());
     y += 22.0f;
 
-    if (isImage) {
+    if (isApp) {
+        const std::wstring targetName = ImageWidget::FileNameFromPath(selected.appTargetPath);
+        const std::wstring iconName = ImageWidget::FileNameFromPath(selected.appIconImagePath);
+        auto fileNameFmt = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_MEDIUM, 11.5f);
+        DrawTextStr(rt, selected.appTargetPath.empty() ? L"Sin acceso directo: arrastra un .lnk sobre el widget."
+                                                       : L"Aplicación: " + targetName,
+            fileNameFmt.Get(), D2D1::RectF(left, y, right, y + 20.0f), textSub.Get());
+        const float gap = 10.0f;
+        const float buttonW = (contentW - gap * 2.0f) / 3.0f;
+        const D2D1_RECT_F shortcutRect = D2D1::RectF(left, y + 24.0f, left + buttonW, y + 58.0f);
+        const D2D1_RECT_F iconRect = D2D1::RectF(shortcutRect.right + gap, y + 24.0f, shortcutRect.right + gap + buttonW, y + 58.0f);
+        const D2D1_RECT_F clearIconRect = D2D1_RECT_F{ iconRect.right + gap, y + 24.0f, right, y + 58.0f };
+        const HitKind appKinds[] = { HitKind::PickAppShortcut, HitKind::PickAppIcon, HitKind::ClearAppIcon };
+        const wchar_t* appLabels[] = { L"Cambiar acceso...", L"Icono PNG/JPG...", L"Icono original" };
+        const bool appEnabled[] = { true, true, !selected.appIconImagePath.empty() };
+        const D2D1_RECT_F appButtons[] = { shortcutRect, iconRect, clearIconRect };
+        for (int i = 0; i < 3; ++i) {
+            const bool isHov = hoveredKind_ == appKinds[i];
+            rt->FillRoundedRectangle(D2D1::RoundedRect(appButtons[i], 8.0f, 8.0f), isHov ? cardHov.Get() : cardBg.Get());
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(appButtons[i], 8.0f, 8.0f), isHov ? accent.Get() : border.Get(), isHov ? 1.5f : 1.0f);
+            DrawTextStr(rt, appLabels[i], lblFmt.Get(), appButtons[i], appEnabled[i] ? (isHov ? textMain.Get() : accent.Get()) : textSub.Get());
+            if (appEnabled[i]) hitRegions_.push_back({ appButtons[i], appKinds[i], selected.id, 0 });
+        }
+        DrawTextStr(rt, iconName.empty() ? L"Icono extraído del acceso directo" : L"Icono personalizado: " + iconName,
+            fileNameFmt.Get(), D2D1::RectF(left, y + 62.0f, right, y + 80.0f), textSub.Get());
+        DrawTextStr(rt, L"AJUSTE DE IMAGEN", secFmt.Get(), D2D1::RectF(left, y + 82.0f, right, y + 100.0f), textSub.Get());
+        const wchar_t* fitLabels[] = { L"Cubrir", L"Contener", L"Estirar" };
+        const float fitGap = 10.0f;
+        const float fitWidth = (contentW - fitGap * 3.0f) / 4.0f;
+        for (int i = 0; i < 3; ++i) {
+            const auto fit = static_cast<ImageFit>(i);
+            const D2D1_RECT_F fitRect = D2D1::RectF(
+                left + i * (fitWidth + fitGap), y + 102.0f,
+                left + i * (fitWidth + fitGap) + fitWidth, y + 130.0f
+            );
+            const bool fitActive = selected.appIconFit == fit;
+            const bool fitHovered = hoveredKind_ == HitKind::AppIconFitOption && hoveredValue_ == i;
+            rt->FillRoundedRectangle(D2D1::RoundedRect(fitRect, 7.0f, 7.0f), fitHovered ? cardHov.Get() : cardBg.Get());
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(fitRect, 7.0f, 7.0f), fitActive ? accent.Get() : border.Get(), fitActive ? 1.5f : 1.0f);
+            DrawTextStr(rt, fitLabels[i], lblFmt.Get(), fitRect, fitActive ? textMain.Get() : textSub.Get());
+            hitRegions_.push_back({ fitRect, HitKind::AppIconFitOption, selected.id, i });
+        }
+        const D2D1_RECT_F insetRect = D2D1::RectF(
+            left + 3.0f * (fitWidth + fitGap), y + 102.0f,
+            left + 3.0f * (fitWidth + fitGap) + fitWidth, y + 130.0f
+        );
+        const bool insetHovered = hoveredKind_ == HitKind::ToggleAppIconInset;
+        rt->FillRoundedRectangle(D2D1::RoundedRect(insetRect, 7.0f, 7.0f), insetHovered ? cardHov.Get() : cardBg.Get());
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(insetRect, 7.0f, 7.0f), selected.appIconInset ? accent.Get() : border.Get(), selected.appIconInset ? 1.5f : 1.0f);
+        DrawTextStr(rt, selected.appIconInset ? L"Imagen reducida: Sí" : L"Imagen reducida: No",
+            lblFmt.Get(), insetRect, selected.appIconInset ? textMain.Get() : textSub.Get());
+        hitRegions_.push_back({ insetRect, HitKind::ToggleAppIconInset, selected.id, 0 });
+        const D2D1_RECT_F backgroundRect = D2D1::RectF(left, y + 138.0f, left + 140.0f, y + 168.0f);
+        const bool backgroundHovered = hoveredKind_ == HitKind::ToggleShowBackground;
+        rt->FillRoundedRectangle(D2D1::RoundedRect(backgroundRect, 7.0f, 7.0f), backgroundHovered ? cardHov.Get() : cardBg.Get());
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(backgroundRect, 7.0f, 7.0f), selected.showBackground ? accent.Get() : border.Get(), selected.showBackground ? 1.5f : 1.0f);
+        DrawTextStr(rt, selected.showBackground ? L"Fondo: Sí" : L"Fondo: No", lblFmt.Get(), backgroundRect, selected.showBackground ? textMain.Get() : textSub.Get());
+        hitRegions_.push_back({ backgroundRect, HitKind::ToggleShowBackground, selected.id, 0 });
+        const D2D1_RECT_F backgroundColorRect = D2D1::RectF(left + 150.0f, y + 138.0f, right, y + 168.0f);
+        const bool colorHovered = hoveredKind_ == HitKind::PickAppBackground;
+        rt->FillRoundedRectangle(D2D1::RoundedRect(backgroundColorRect, 7.0f, 7.0f), colorHovered ? cardHov.Get() : cardBg.Get());
+        rt->DrawRoundedRectangle(D2D1::RoundedRect(backgroundColorRect, 7.0f, 7.0f), colorHovered ? accent.Get() : border.Get(), colorHovered ? 1.5f : 1.0f);
+        Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> appBackgroundColor;
+        rt->CreateSolidColorBrush(ClockWidget::RgbToColorF(selected.appBackgroundRgb, 1.0f), appBackgroundColor.GetAddressOf());
+        rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(backgroundColorRect.left + 15.0f, (backgroundColorRect.top + backgroundColorRect.bottom) * 0.5f), 7.0f, 7.0f), appBackgroundColor.Get());
+        DrawTextStr(rt, L"Color del fondo...", lblFmt.Get(),
+            D2D1::RectF(backgroundColorRect.left + 28.0f, backgroundColorRect.top, backgroundColorRect.right - 4.0f, backgroundColorRect.bottom),
+            colorHovered ? textMain.Get() : textSub.Get());
+        hitRegions_.push_back({ backgroundColorRect, HitKind::PickAppBackground, selected.id, 0 });
+        y += 184.0f;
+    } else if (isImage) {
         const float gap = 14.0f;
         const float changeW = (contentW - gap) * 0.68f;
 
@@ -1826,7 +2015,7 @@ void WidgetManagerWindow::DrawEditWidgetPage(
 
     const float opLeft = left + halfW + 28.0f;
     const float opTrackLeft = (hasAccent || isCalendar) ? opLeft : left;
-    if (!hasAccent && !isCalendar) {
+    if (!hasAccent && !isCalendar && !isApp) {
         DrawTextStr(
             rt,
             L"ESTILO NEUTRO (SIN ACENTO)",
@@ -1873,6 +2062,10 @@ void WidgetManagerWindow::DrawEditWidgetPage(
             accent.Get(), textMain.Get(), textSub.Get(), secFmt.Get(), valFmt.Get(),
             HitKind::SizeRowsSlider, selected.id
         );
+    } else if (isApp) {
+        DrawTextStr(rt, L"TAMAÑO FIJO", secFmt.Get(), D2D1::RectF(left, y, left + halfW, y + 18.0f), textSub.Get());
+        DrawTextStr(rt, L"1 × 1 casilla", valFmt.Get(), D2D1::RectF(left, y + 24.0f, left + halfW, y + 52.0f), textMain.Get());
+        y += 68.0f;
     } else {
         const int szCount = isCalendar ? 3 : 4;
         const SizePreset* szPresets = isCalendar
@@ -1895,7 +2088,7 @@ void WidgetManagerWindow::DrawEditWidgetPage(
             HitKind::SizeSlider, selected.id
         );
 
-        if (!isMusic && !isCalendar) {
+        if (!isMusic && !isCalendar && !isApp) {
             DrawTextStr(rt, L"OPCIONES", secFmt.Get(), D2D1::RectF(opLeft, y, right, y + 18.0f), textSub.Get());
             struct ToggleItem {
                 HitKind kind;
@@ -1942,7 +2135,7 @@ void WidgetManagerWindow::DrawEditWidgetPage(
             rt->DrawRoundedRectangle(D2D1::RoundedRect(blurToggle, 8.0f, 8.0f), selected.blurArtBackground ? accent.Get() : border.Get(), selected.blurArtBackground ? 1.5f : 1.0f);
             DrawTextStr(rt, selected.blurArtBackground ? L"Portada difuminada: Activa" : L"Portada difuminada: Inactiva", lblFmt.Get(), blurToggle, selected.blurArtBackground ? textMain.Get() : textSub.Get());
             hitRegions_.push_back({ blurToggle, HitKind::ToggleBlurBg, selected.id, 0 });
-        } else {
+        } else if (isCalendar) {
             DrawTextStr(rt, L"VISTA MENSUAL", secFmt.Get(), D2D1::RectF(opLeft, y, right, y + 18.0f), textSub.Get());
             DrawTextStr(rt, L"El día actual se resalta automáticamente.", backFmt.Get(), D2D1::RectF(opLeft, y + 22.0f, right, y + 52.0f), textSub.Get());
             const D2D1_RECT_F borderToggle = D2D1::RectF(opLeft, y + 60.0f, right, y + 92.0f);
@@ -1951,6 +2144,10 @@ void WidgetManagerWindow::DrawEditWidgetPage(
             rt->DrawRoundedRectangle(D2D1::RoundedRect(borderToggle, 8.0f, 8.0f), selected.showBorder ? accent.Get() : border.Get(), selected.showBorder ? 1.5f : 1.0f);
             DrawTextStr(rt, selected.showBorder ? L"Borde: Sí" : L"Borde: No", lblFmt.Get(), borderToggle, selected.showBorder ? textMain.Get() : textSub.Get());
             hitRegions_.push_back({ borderToggle, HitKind::ToggleShowBorder, selected.id, 0 });
+        } else if (isApp) {
+            DrawTextStr(rt, L"EJECUCIÓN", secFmt.Get(), D2D1::RectF(opLeft, y, right, y + 18.0f), textSub.Get());
+            DrawTextStr(rt, L"El destino del .lnk se guarda para no depender del archivo de acceso directo.", backFmt.Get(),
+                D2D1::RectF(opLeft, y + 22.0f, right, y + 58.0f), textSub.Get());
         }
     }
 

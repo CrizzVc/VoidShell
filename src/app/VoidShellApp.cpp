@@ -20,7 +20,8 @@ enum TrayMenuCmd : UINT {
     kTrayResolveCollisions = 4,
     kTrayRemoveAll = 5,
     kTrayExit = 6,
-    kTrayAddImage = 7
+    kTrayAddImage = 7,
+    kTrayAddApp = 8
 };
 
 std::wstring GetWindowClassText(HWND hwnd) {
@@ -120,6 +121,9 @@ bool VoidShellApp::Initialize() {
     };
     cbs.onAddImageWidget = [this](const std::wstring& imagePath) {
         return AddNewImageWidget(imagePath);
+    };
+    cbs.onAddAppWidget = [this](const std::wstring& shortcutPath) {
+        return AddNewAppWidget(shortcutPath);
     };
     cbs.onUpdateWidget = [this](const ClockConfig& cfg, bool sizeChanged) { UpdateWidgetConfig(cfg, sizeChanged); };
     cbs.onRemoveWidget = [this](std::uint32_t id) { RemoveWidget(id); };
@@ -373,6 +377,35 @@ bool VoidShellApp::SpawnWidget(const ClockConfig& config, bool resolveCollisions
         });
         calendar->SetExitCallback([]() { ::PostQuitMessage(0); });
         entry.calendar = std::move(calendar);
+    } else if (config.kind == WidgetKind::App) {
+        auto app = std::make_unique<AppWidget>(d2dFactory_.Get(), dwriteFactory_.Get(), config);
+        if (!app->Create(hInstance_, L"VoidShell_AppWidget", wndTitle, initW, initH)) {
+            return false;
+        }
+        if (!desktopHost_.AnchorWidget(app->hwnd())) {
+            app->Destroy();
+            return false;
+        }
+        app->SetMoveCallback(onMove);
+        app->SetConfigChangedCallback([this](const ClockConfig&) {
+            SaveConfig();
+            if (manager_ && manager_->IsVisible()) {
+                manager_->Refresh();
+            }
+        });
+        app->SetEditCallback([this, widgetId]() { OpenManager(widgetId); });
+        app->SetRemoveCallback([this, widgetId]() {
+            ::PostMessageW(hostHwnd_, WM_REMOVE_WIDGET_ASYNC, static_cast<WPARAM>(widgetId), 0);
+        });
+        app->SetForceResolveCallback([this]() {
+            grid_.RefreshMetrics();
+            RunUnifiedCollisionPass();
+        });
+        app->SetPresetCallback([this, widgetId](ClockSnapPreset preset) {
+            SnapWidget(widgetId, preset);
+        });
+        app->SetExitCallback([]() { ::PostQuitMessage(0); });
+        entry.app = std::move(app);
     } else if (config.kind == WidgetKind::Image) {
         auto image = std::make_unique<ImageWidget>(d2dFactory_.Get(), dwriteFactory_.Get(), config);
         if (!image->Create(hInstance_, L"VoidShell_ImageWidget", wndTitle, initW, initH)) {
@@ -450,6 +483,9 @@ bool VoidShellApp::SpawnWidget(const ClockConfig& config, bool resolveCollisions
 std::uint32_t VoidShellApp::AddNewWidget(WidgetKind kind, ClockStyle initialStyle, MusicStyle initialMusicStyle) {
     if (kind == WidgetKind::Image) {
         return AddNewImageWidget(L"");
+    }
+    if (kind == WidgetKind::App) {
+        return AddNewAppWidget(L"");
     }
     if (!desktopHost_.IsAlive()) {
         if (!desktopHost_.Locate()) {
@@ -554,6 +590,62 @@ std::uint32_t VoidShellApp::AddNewImageWidget(const std::wstring& imagePath) {
     cfg.imagePath = imagePath;
     cfg.imageFit = ImageFit::Cover;
     cfg.hasSavedPosition = true;
+
+    const auto existingRects = CollectProtectedRects();
+    const CellCoord preferred = ComputePresetCell(ClockSnapPreset::TopRight, cfg.gridCols, cfg.gridRows);
+    const CellCoord cell = grid_.FindFreeCellSpan(preferred, cfg.gridCols, cfg.gridRows, existingRects);
+    cfg.gridCol = cell.col;
+    cfg.gridRow = cell.row;
+
+    if (SpawnWidget(cfg, true)) {
+        SaveConfig();
+        UpdateTrayTooltip();
+        if (manager_) {
+            manager_->Refresh(cfg.id);
+        }
+        return cfg.id;
+    }
+    return 0;
+}
+
+std::uint32_t VoidShellApp::AddNewAppWidget(const std::wstring& shortcutPath) {
+    if (!desktopHost_.IsAlive()) {
+        if (!desktopHost_.Locate()) {
+            ::MessageBoxW(
+                manager_ && manager_->IsVisible() ? manager_->hwnd() : nullptr,
+                L"No se encontró SHELLDLL_DefView / SysListView32 en explorer.exe.",
+                L"VoidShell",
+                MB_ICONWARNING | MB_OK
+            );
+            return 0;
+        }
+        grid_.Attach(desktopHost_.handles().listView, desktopHost_.handles().explorerPid);
+        grid_.RefreshMetrics();
+        watcher_.Start(
+            desktopHost_.handles().explorerPid,
+            desktopHost_.handles().listView,
+            hostHwnd_,
+            WM_DESKTOP_ICON_EVENT
+        );
+    }
+
+    ClockConfig cfg{};
+    cfg.id = nextWidgetId_++;
+    cfg.kind = WidgetKind::App;
+    cfg.name = L"App";
+    cfg.opacity = 0.72f;
+    cfg.gridCols = 1;
+    cfg.gridRows = 1;
+    cfg.showBorder = false;
+    cfg.hasSavedPosition = true;
+    if (!shortcutPath.empty()) {
+        std::wstring error;
+        if (!AppWidget::ResolveShortcut(shortcutPath, cfg, &error)) {
+            ::MessageBoxW(manager_ && manager_->IsVisible() ? manager_->hwnd() : nullptr,
+                error.c_str(), L"VoidShell — acceso directo", MB_ICONWARNING | MB_OK);
+            return 0;
+        }
+    }
 
     const auto existingRects = CollectProtectedRects();
     const CellCoord preferred = ComputePresetCell(ClockSnapPreset::TopRight, cfg.gridCols, cfg.gridRows);
@@ -748,6 +840,7 @@ void VoidShellApp::ShowTrayContextMenu() {
     ::AppendMenuW(menu, MF_STRING, kTrayAddClock, L"Agregar reloj");
     ::AppendMenuW(menu, MF_STRING, kTrayAddMusic, L"Agregar reproductor de música");
     ::AppendMenuW(menu, MF_STRING, kTrayAddImage, L"Agregar imagen...");
+    ::AppendMenuW(menu, MF_STRING, kTrayAddApp, L"Agregar App vacío");
     ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     ::AppendMenuW(menu, MF_STRING | (widgets_.empty() ? MF_GRAYED : 0), kTrayResolveCollisions, L"Reubicar iconos colisionando");
     ::AppendMenuW(menu, MF_STRING | (widgets_.empty() ? MF_GRAYED : 0), kTrayRemoveAll, L"Quitar todos los widgets");
@@ -786,6 +879,9 @@ void VoidShellApp::ShowTrayContextMenu() {
         }
         break;
     }
+    case kTrayAddApp:
+        AddNewAppWidget(L"");
+        break;
     case kTrayResolveCollisions:
         grid_.RefreshMetrics();
         RunUnifiedCollisionPass();

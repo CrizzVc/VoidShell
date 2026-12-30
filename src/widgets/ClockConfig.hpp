@@ -10,7 +10,8 @@ enum class WidgetKind : int {
     Clock = 0,
     Music = 1,
     Image = 2,
-    Calendar = 3
+    Calendar = 3,
+    App = 4
 };
 
 enum class ImageFit : int {
@@ -42,6 +43,7 @@ inline constexpr const wchar_t* WidgetKindId(WidgetKind kind) noexcept {
     case WidgetKind::Music: return L"music";
     case WidgetKind::Image: return L"image";
     case WidgetKind::Calendar: return L"calendar";
+    case WidgetKind::App: return L"app";
     case WidgetKind::Clock:
     default:                return L"clock";
     }
@@ -51,6 +53,7 @@ inline WidgetKind ParseWidgetKind(const std::wstring& value) noexcept {
     if (value == L"music") return WidgetKind::Music;
     if (value == L"image") return WidgetKind::Image;
     if (value == L"calendar") return WidgetKind::Calendar;
+    if (value == L"app") return WidgetKind::App;
     return WidgetKind::Clock;
 }
 
@@ -170,6 +173,15 @@ struct ClockConfig {
     bool hasSavedPosition = false;
     std::wstring imagePath;
     ImageFit imageFit = ImageFit::Cover;
+    std::wstring appTargetPath;
+    std::wstring appArguments;
+    std::wstring appWorkingDirectory;
+    std::uint32_t appBackgroundRgb = 0x263967;
+    std::wstring appIconPath;
+    std::wstring appIconImagePath;
+    ImageFit appIconFit = ImageFit::Contain;
+    bool appIconInset = false;
+    int appIconIndex = 0;
 };
 
 } // namespace voidshell
