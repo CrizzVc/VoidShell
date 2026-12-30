@@ -1,4 +1,10 @@
 # VoidShell
+<img width="1919" height="1079" alt="image" src="https://github.com/user-attachments/assets/d6d213e6-c7c0-4c19-aa39-d9ae50b7c7e6" />
+
+<img width="1600" height="899" alt="image" src="https://github.com/user-attachments/assets/64a72b2a-1405-4981-9317-a811e0a92271" />
+
+
+<img width="1919" height="1079" alt="image" src="https://github.com/user-attachments/assets/ac239f41-57ee-40ad-9533-f9467befc3de" />
 
 Aplicación nativa para Windows (**C++20 + Direct2D/DirectWrite + Win32 API**) que incrusta widgets interactivos directamente en la capa Z de los iconos del escritorio (`SHELLDLL_DefView` / `SysListView32`), comportándose como elementos de la cuadrícula sin tapar accesos directos ni aparecer en `Alt + Tab` o la barra de tareas.
 
