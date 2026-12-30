@@ -32,7 +32,8 @@ public:
     VoidShellApp(const VoidShellApp&) = delete;
     VoidShellApp& operator=(const VoidShellApp&) = delete;
 
-    bool Initialize();
+    bool Initialize(bool picking = false);
+    void OpenPicker(POINT anchor);
     int Run();
 
 private:
@@ -136,6 +137,9 @@ private:
     void OpenManager(std::uint32_t selectId = 0);
 
     HINSTANCE hInstance_ = nullptr;
+    POINT pickerAnchor_{};
+    bool pickerPending_ = false;
+    CellCoord PreferredCell(const ClockConfig& cfg);
     HWND hostHwnd_ = nullptr;
     UINT taskbarCreatedMsg_ = 0;
 

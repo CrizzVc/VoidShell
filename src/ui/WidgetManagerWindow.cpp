@@ -8,6 +8,7 @@
 #include <windowsx.h>
 
 #include "core/ConfigStore.hpp"
+#include "core/ShellNew.hpp"
 #include "ui/ColorPickerDialog.hpp"
 
 #include <algorithm>
@@ -673,7 +674,7 @@ void WidgetManagerWindow::Show(std::uint32_t selectWidgetId) {
         SetPage(Page::Home);
     }
     Refresh(selectedId_);
-    ::ShowWindow(hwnd_, SW_SHOW);
+    ::ShowWindow(hwnd_, ::IsIconic(hwnd_) ? SW_RESTORE : SW_SHOW);
     ::SetForegroundWindow(hwnd_);
     if (page_ == Page::Home || page_ == Page::ActiveWidgets || page_ == Page::EditWidget) {
         ::SetTimer(hwnd_, kPreviewTimerId, 1000, nullptr);
@@ -683,6 +684,7 @@ void WidgetManagerWindow::Show(std::uint32_t selectWidgetId) {
 }
 
 void WidgetManagerWindow::Hide() const noexcept {
+    if (callbacks_.onHide) callbacks_.onHide();
     if (hwnd_ != nullptr) {
         ::KillTimer(hwnd_, kPreviewTimerId);
         ::KillTimer(hwnd_, kSlideTimerId);
@@ -1769,6 +1771,11 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
         }
         break;
     }
+    case HitKind::ToggleShellNew:
+        if (!shellnew::configure(!shellnew::enabled()))
+            MessageBoxW(hwnd_,L"No se pudo cambiar la integración con Windows.",L"VoidShell",MB_ICONWARNING);
+        Render();
+        break;
     case HitKind::OpenConfigFolder:
         if (callbacks_.onOpenConfigFolder) {
             callbacks_.onOpenConfigFolder();
@@ -3448,7 +3455,10 @@ void WidgetManagerWindow::DrawSettingsPage(
     drawBtn(left, y, bw, L"Quitar todos los widgets", HitKind::RemoveAllWidgets, true);
     drawBtn(left + bw + gap, y, bw, L"Salir de VoidShell", HitKind::ExitApp, true);
 
-    y += bh + 30.0f;
+    y += bh + 12.0f;
+    drawBtn(left, y, bw, shellnew::enabled() ? L"Quitar de Nuevo · VoidShell widget" :
+        L"Añadir a Nuevo · VoidShell widget", HitKind::ToggleShellNew, false);
+    y += bh + 16.0f;
     DrawTextStr(rt, L"CONFIGURACIÓN", secFmt.Get(), D2D1::RectF(left, y, right, y + 18.0f), textSub.Get());
     y += 22.0f;
     DrawTextStr(rt, diag.configPath, lblFmt.Get(), D2D1::RectF(left, y, right, y + 26.0f), textSub.Get());

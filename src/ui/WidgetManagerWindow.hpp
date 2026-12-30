@@ -58,6 +58,7 @@ public:
         std::function<void(std::uint32_t id, ClockSnapPreset preset)> onSnapWidget;
         std::function<void()> onResolveCollisions;
         std::function<void()> onOpenConfigFolder;
+        std::function<void()> onHide;
         std::function<void()> onExitApp;
         std::function<SIZE()> getCellSize;
         std::function<ManagerDiagnostics()> getDiagnostics;
@@ -74,6 +75,7 @@ public:
     void Destroy() noexcept;
 
     // If selectWidgetId != 0, navigates straight to EditWidget for that widget; otherwise opens Home (or keeps current).
+    void ShowPicker() { SetPage(Page::Home); Show(); }
     void Show(std::uint32_t selectWidgetId = 0);
     void Hide() const noexcept;
     void Refresh(std::uint32_t selectWidgetId = 0);
@@ -143,6 +145,7 @@ private:
         ApplyDesktop,
         ExportDesktop,
         DeleteDesktop,
+        ToggleShellNew,
         OpenConfigFolder,
         ExitApp
     };

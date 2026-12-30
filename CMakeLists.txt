@@ -58,6 +58,7 @@ if(MSVC)
 endif()
 
 target_link_libraries(VoidShell PRIVATE
+    advapi32
     user32
     gdi32
     kernel32

@@ -1,4 +1,5 @@
 #include "app/VoidShellApp.hpp"
+#include "core/ShellNew.hpp"
 
 #include <shellapi.h>
 
@@ -81,7 +82,7 @@ bool VoidShellApp::CreateHostWindow() {
     return hostHwnd_ != nullptr;
 }
 
-bool VoidShellApp::Initialize() {
+bool VoidShellApp::Initialize(bool picking) {
     taskbarCreatedMsg_ = ::RegisterWindowMessageW(L"TaskbarCreated");
 
     if (FAILED(::D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, d2dFactory_.GetAddressOf()))) {
@@ -174,11 +175,13 @@ bool VoidShellApp::Initialize() {
         d.configPath = ConfigStore::GetConfigFilePath();
         return d;
     };
+    cbs.onHide = [this]() { pickerPending_ = false; };
     cbs.mediaMonitor = &mediaMonitor_;
 
     manager_ = std::make_unique<WidgetManagerWindow>(d2dFactory_.Get(), dwriteFactory_.Get(), std::move(cbs));
     manager_->Create(hInstance_);
 
+    pickerPending_ = picking;
     LoadInitialWidgets();
     UpdateTrayTooltip();
 
@@ -220,6 +223,7 @@ void VoidShellApp::LoadInitialWidgets() {
         return;
     }
 
+    if (pickerPending_) return;
     // First launch: place a default 2x2 minimalist clock at the top-right corner.
     ClockConfig first{};
     first.id = nextWidgetId_++;
@@ -569,7 +573,7 @@ std::uint32_t VoidShellApp::AddNewWidget(WidgetKind kind, ClockStyle initialStyl
     cfg.hasSavedPosition = true;
 
     const auto existingRects = CollectProtectedRects();
-    const CellCoord preferred = ComputePresetCell(ClockSnapPreset::TopRight, cfg.gridCols, cfg.gridRows);
+    const CellCoord preferred = PreferredCell(cfg);
     const CellCoord cell = grid_.FindFreeCellSpan(preferred, cfg.gridCols, cfg.gridRows, existingRects);
     cfg.gridCol = cell.col;
     cfg.gridRow = cell.row;
@@ -620,7 +624,7 @@ std::uint32_t VoidShellApp::AddNewImageWidget(const std::wstring& imagePath) {
     cfg.hasSavedPosition = true;
 
     const auto existingRects = CollectProtectedRects();
-    const CellCoord preferred = ComputePresetCell(ClockSnapPreset::TopRight, cfg.gridCols, cfg.gridRows);
+    const CellCoord preferred = PreferredCell(cfg);
     const CellCoord cell = grid_.FindFreeCellSpan(preferred, cfg.gridCols, cfg.gridRows, existingRects);
     cfg.gridCol = cell.col;
     cfg.gridRow = cell.row;
@@ -676,7 +680,7 @@ std::uint32_t VoidShellApp::AddNewAppWidget(const std::wstring& shortcutPath) {
     }
 
     const auto existingRects = CollectProtectedRects();
-    const CellCoord preferred = ComputePresetCell(ClockSnapPreset::TopRight, cfg.gridCols, cfg.gridRows);
+    const CellCoord preferred = PreferredCell(cfg);
     const CellCoord cell = grid_.FindFreeCellSpan(preferred, cfg.gridCols, cfg.gridRows, existingRects);
     cfg.gridCol = cell.col;
     cfg.gridRow = cell.row;
@@ -893,7 +897,24 @@ void VoidShellApp::ReattachAfterExplorerRestart() {
     );
 }
 
+CellCoord VoidShellApp::PreferredCell(const ClockConfig& cfg) {
+    if (pickerPending_) {
+        pickerPending_ = false;
+        POINT pt = pickerAnchor_;
+        if (ScreenToClient(desktopHost_.handles().listView,&pt))
+            return grid_.ClampCellSpan(grid_.PointToCell(pt),cfg.gridCols,cfg.gridRows);
+    }
+    return ComputePresetCell(ClockSnapPreset::TopRight,cfg.gridCols,cfg.gridRows);
+}
+
+void VoidShellApp::OpenPicker(POINT anchor) {
+    pickerAnchor_ = anchor;
+    pickerPending_ = true;
+    if (manager_) manager_->ShowPicker();
+}
+
 void VoidShellApp::OpenManager(std::uint32_t selectId) {
+    pickerPending_ = false;
     if (manager_) {
         manager_->Show(selectId);
     }
@@ -990,6 +1011,9 @@ LRESULT VoidShellApp::HandleHostMessage(UINT msg, WPARAM wParam, LPARAM lParam) 
     }
 
     switch (msg) {
+    case shellnew::openPicker:
+        OpenPicker({static_cast<LONG>(wParam),static_cast<LONG>(lParam)});
+        return 1;
     case WM_TRAY_ICON:
         switch (LOWORD(lParam)) {
         case WM_LBUTTONUP:

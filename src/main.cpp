@@ -4,6 +4,7 @@
 #include <string>
 
 #include "app/VoidShellApp.hpp"
+#include "core/ShellNew.hpp"
 #include "core/DesktopHost.hpp"
 #include "core/IconGridManager.hpp"
 
@@ -80,16 +81,38 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR lpCm
         return RunDiagnostics();
     }
 
+    const std::wstring args = lpCmdLine ? lpCmdLine : L"";
+    if (args == L"--enable-shell-new") return voidshell::shellnew::configure(true) ? 0 : 1;
+    if (args == L"--disable-shell-new") return voidshell::shellnew::configure(false) ? 0 : 1;
+    const bool pick = args == L"--new-widget";
+    POINT anchor{};
+    if (pick) GetCursorPos(&anchor);
+
     // Prevent launching duplicate tray instances.
     HANDLE mutex = ::CreateMutexW(nullptr, TRUE, L"Local\\VoidShell_SingleInstance_Mutex");
     if (mutex != nullptr && ::GetLastError() == ERROR_ALREADY_EXISTS) {
         ::CloseHandle(mutex);
+        if (pick) {
+            for (int i=0;i<50;++i) {
+                if (HWND host=FindWindowW(L"VoidShell_HostWindow",L"VoidShell Host")) {
+                    DWORD pid{};
+                    GetWindowThreadProcessId(host,&pid);
+                    AllowSetForegroundWindow(pid);
+                    DWORD_PTR handled{};
+                    return SendMessageTimeoutW(host,voidshell::shellnew::openPicker,anchor.x,anchor.y,
+                        SMTO_ABORTIFHUNG|SMTO_BLOCK,5000,&handled) && handled ? 0 : 1;
+                }
+                Sleep(50);
+            }
+            return 1;
+        }
         return 0;
     }
 
     voidshell::VoidShellApp app(hInstance);
     int exitCode = 1;
-    if (app.Initialize()) {
+    if (app.Initialize(pick)) {
+        if (pick) app.OpenPicker(anchor);
         exitCode = app.Run();
     }
 
