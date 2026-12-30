@@ -41,7 +41,16 @@ if(MSVC)
         /Zc:__cplusplus
         /utf-8
     )
-    set_source_files_properties(src/core/MediaMonitor.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
+    set(_media_opts "/bigobj")
+    set(_win_sdk_ver "$ENV{WindowsSDKVersion}")
+    if(NOT _win_sdk_ver AND CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION)
+        set(_win_sdk_ver "${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}")
+    endif()
+    string(REGEX REPLACE "[/\\\\]+$" "" _win_sdk_ver "${_win_sdk_ver}")
+    if(_win_sdk_ver AND _win_sdk_ver VERSION_LESS "10.0.20348.0")
+        list(APPEND _media_opts "/await" "/Zc:twoPhase-")
+    endif()
+    set_source_files_properties(src/core/MediaMonitor.cpp PROPERTIES COMPILE_OPTIONS "${_media_opts}")
     target_link_options(VoidShell PRIVATE /MANIFEST:NO)
 endif()
 
