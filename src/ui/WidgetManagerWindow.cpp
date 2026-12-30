@@ -98,7 +98,8 @@ constexpr const wchar_t* kStyleDescriptions[] = {
     L"Reloj digital limpio con barra de segundos",
     L"Esfera minimalista con manecillas suaves",
     L"Tipografía vertical en contraste",
-    L"Anillo circular de segundos luminoso"
+    L"Anillo circular de segundos luminoso",
+    L"Hora grande sin segundos; fuente y tarjeta personalizables"
 };
 
 } // namespace
@@ -611,6 +612,63 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
         }
         break;
     }
+    case HitKind::PickClockBackground:
+    case HitKind::PickClockBorder: {
+        auto [ok, cfg] = findSelected();
+        if (ok && cfg.kind == WidgetKind::Clock && callbacks_.onUpdateWidget) {
+            static COLORREF customColors[16]{};
+            std::uint32_t& color = hit->kind == HitKind::PickClockBackground
+                ? cfg.clockBackgroundRgb
+                : cfg.clockBorderRgb;
+            CHOOSECOLORW dialog{};
+            dialog.lStructSize = sizeof(dialog);
+            dialog.hwndOwner = hwnd_;
+            dialog.rgbResult = RGB((color >> 16) & 0xFFu, (color >> 8) & 0xFFu, color & 0xFFu);
+            dialog.lpCustColors = customColors;
+            dialog.Flags = CC_FULLOPEN | CC_RGBINIT;
+            if (::ChooseColorW(&dialog)) {
+                color = (static_cast<std::uint32_t>(GetRValue(dialog.rgbResult)) << 16)
+                    | (static_cast<std::uint32_t>(GetGValue(dialog.rgbResult)) << 8)
+                    | static_cast<std::uint32_t>(GetBValue(dialog.rgbResult));
+                callbacks_.onUpdateWidget(cfg, false);
+            }
+            Render();
+        }
+        break;
+    }
+    case HitKind::PickClockFont: {
+        auto [ok, cfg] = findSelected();
+        if (ok && cfg.kind == WidgetKind::Clock && callbacks_.onUpdateWidget) {
+            LOGFONTW font{};
+            const int fontSizeDip = cfg.clockFontSize > 0 ? cfg.clockFontSize : 64;
+            HDC screenDc = ::GetDC(hwnd_);
+            const int dpiY = std::max(1, screenDc ? ::GetDeviceCaps(screenDc, LOGPIXELSY) : 96);
+            if (screenDc) {
+                ::ReleaseDC(hwnd_, screenDc);
+            }
+            font.lfHeight = -::MulDiv(fontSizeDip, dpiY, 96);
+            if (!cfg.customFontFamily.empty()) {
+                const std::size_t length = std::min(cfg.customFontFamily.size(), static_cast<std::size_t>(LF_FACESIZE - 1));
+                std::copy_n(cfg.customFontFamily.c_str(), length, font.lfFaceName);
+            }
+            CHOOSEFONTW dialog{};
+            dialog.lStructSize = sizeof(dialog);
+            dialog.hwndOwner = hwnd_;
+            dialog.lpLogFont = &font;
+            dialog.Flags = CF_SCREENFONTS | CF_INITTOLOGFONTSTRUCT | CF_LIMITSIZE;
+            dialog.iPointSize = ::MulDiv(fontSizeDip, 720, dpiY);
+            dialog.nSizeMin = 9;
+            dialog.nSizeMax = 120;
+            dialog.nFontType = SCREEN_FONTTYPE;
+            if (::ChooseFontW(&dialog) && font.lfFaceName[0] != L'\0') {
+                cfg.customFontFamily = font.lfFaceName;
+                cfg.clockFontSize = std::clamp(::MulDiv(dialog.iPointSize, dpiY, 720), 12, 200);
+                callbacks_.onUpdateWidget(cfg, false);
+            }
+            Render();
+        }
+        break;
+    }
     case HitKind::ClearImage: {
         auto [ok, cfg] = findSelected();
         if (ok && cfg.kind == WidgetKind::Image && callbacks_.onUpdateWidget) {
@@ -650,6 +708,9 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
         auto [ok, cfg] = findSelected();
         if (ok && callbacks_.onUpdateWidget) {
             cfg.style = static_cast<ClockStyle>(hit->value);
+            if (cfg.style == ClockStyle::SplitXL) {
+                cfg.showSeconds = false;
+            }
             callbacks_.onUpdateWidget(cfg, false);
             Render();
         }
@@ -766,6 +827,15 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
         auto [ok, cfg] = findSelected();
         if (ok && callbacks_.onUpdateWidget) {
             cfg.showSeconds = !cfg.showSeconds;
+            callbacks_.onUpdateWidget(cfg, false);
+            Render();
+        }
+        break;
+    }
+    case HitKind::CycleClockBorderWidth: {
+        auto [ok, cfg] = findSelected();
+        if (ok && cfg.kind == WidgetKind::Clock && callbacks_.onUpdateWidget) {
+            cfg.clockBorderWidth = cfg.clockBorderWidth >= 10 ? 1 : cfg.clockBorderWidth + 1;
             callbacks_.onUpdateWidget(cfg, false);
             Render();
         }
@@ -1111,7 +1181,7 @@ void WidgetManagerWindow::DrawHomePage(
     const float cardW = (contentW - gridGap) / static_cast<float>(cols);
     const float cardH = 162.0f;
 
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < 5; ++i) {
         const int c = i % cols;
         const int r = i / cols;
         const float cx = left + c * (cardW + gridGap);
@@ -1126,10 +1196,18 @@ void WidgetManagerWindow::DrawHomePage(
         previewCfg.style = static_cast<ClockStyle>(i);
         previewCfg.accentRgb = kAccentPalette[i].rgb;
         previewCfg.opacity = 0.88f;
+        if (previewCfg.style == ClockStyle::SplitXL) {
+            previewCfg.gridCols = 3;
+            previewCfg.gridRows = 1;
+            previewCfg.showSeconds = false;
+        }
+        const D2D1_RECT_F previewBounds = previewCfg.style == ClockStyle::SplitXL
+            ? D2D1::RectF(cRect.left + 16.0f, cRect.top + 34.0f, cRect.left + 146.0f, cRect.top + 96.0f)
+            : D2D1::RectF(cRect.left + 16.0f, cRect.top + 14.0f, cRect.left + 146.0f, cRect.bottom - 14.0f);
         ClockWidget::DrawClockCard(
             rt,
             dwriteFactory_,
-            D2D1::RectF(cRect.left + 16.0f, cRect.top + 14.0f, cRect.left + 146.0f, cRect.bottom - 14.0f),
+            previewBounds,
             previewCfg,
             time,
             false,
@@ -1156,7 +1234,7 @@ void WidgetManagerWindow::DrawHomePage(
     }
 
     // Image widget card (2x2 to 10x4 cells)
-    const float imgY = y + 2.0f * (cardH + gridGap);
+    const float imgY = y + 3.0f * (cardH + gridGap);
     const float imgCardH = 112.0f;
     const D2D1_RECT_F imgRect = D2D1::RectF(left, imgY, right, imgY + imgCardH);
     const bool imgHov = (hoveredKind_ == HitKind::AddImageWidget);
@@ -1439,6 +1517,7 @@ void WidgetManagerWindow::DrawEditWidgetPage(
     rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.12f), border.GetAddressOf());
     const bool hasAccent = (selected.kind == WidgetKind::Clock);
     const bool isCalendar = (selected.kind == WidgetKind::Calendar);
+    const bool isSplitXL = hasAccent && selected.style == ClockStyle::SplitXL;
     rt->CreateSolidColorBrush(
         hasAccent ? ClockWidget::RgbToColorF(selected.accentRgb, 1.0f)
             : (isCalendar ? ClockWidget::RgbToColorF(selected.backgroundRgb, 1.0f)
@@ -1617,9 +1696,9 @@ void WidgetManagerWindow::DrawEditWidgetPage(
         y += 30.0f;
     } else {
         const float gap = 14.0f;
-        const float styleCardW = (contentW - gap * 3.0f) / 4.0f;
+        const float styleCardW = (contentW - gap * 4.0f) / 5.0f;
         const float styleCardH = 104.0f;
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < 5; ++i) {
             const auto style = static_cast<ClockStyle>(i);
             const D2D1_RECT_F sRect = D2D1::RectF(left + i * (styleCardW + gap), y, left + i * (styleCardW + gap) + styleCardW, y + styleCardH);
             const bool isActive = (selected.style == style);
@@ -1635,7 +1714,7 @@ void WidgetManagerWindow::DrawEditWidgetPage(
             ClockWidget::DrawClockCard(
                 rt,
                 dwriteFactory_,
-                D2D1::RectF(sRect.left + 22.0f, sRect.top + 8.0f, sRect.right - 22.0f, sRect.bottom - 24.0f),
+                D2D1::RectF(sRect.left + 10.0f, sRect.top + 8.0f, sRect.right - 10.0f, sRect.bottom - 24.0f),
                 thumbCfg,
                 time,
                 false,
@@ -1652,7 +1731,40 @@ void WidgetManagerWindow::DrawEditWidgetPage(
     // Accent (solo relojes) + Opacity
     const float halfW = (contentW - 28.0f) * 0.5f;
 
-    if (hasAccent) {
+    if (isSplitXL) {
+        DrawTextStr(rt, L"PERSONALIZAR EL RELOJ", secFmt.Get(), D2D1::RectF(left, y, left + halfW, y + 18.0f), textSub.Get());
+        const HitKind kinds[] = {
+            HitKind::PickAccentColor,
+            HitKind::PickClockFont,
+            HitKind::PickClockBackground,
+            HitKind::PickClockBorder
+        };
+        const wchar_t* labels[] = { L"Texto", L"Letra/tam.", L"Fondo", L"Borde" };
+        const std::uint32_t colors[] = {
+            selected.accentRgb,
+            0,
+            selected.clockBackgroundRgb,
+            selected.clockBorderRgb
+        };
+        constexpr float buttonGap = 5.0f;
+        const float buttonW = (halfW - buttonGap * 3.0f) / 4.0f;
+        for (int i = 0; i < 4; ++i) {
+            const float x = left + i * (buttonW + buttonGap);
+            const D2D1_RECT_F r = D2D1::RectF(x, y + 25.0f, x + buttonW, y + 56.0f);
+            const bool hovered = hoveredKind_ == kinds[i];
+            rt->FillRoundedRectangle(D2D1::RoundedRect(r, 7.0f, 7.0f), hovered ? cardHov.Get() : cardBg.Get());
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(r, 7.0f, 7.0f), hovered ? accent.Get() : border.Get(), hovered ? 1.5f : 1.0f);
+            if (i != 1) {
+                Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> swatch;
+                rt->CreateSolidColorBrush(ClockWidget::RgbToColorF(colors[i], 1.0f), swatch.GetAddressOf());
+                rt->FillEllipse(D2D1::Ellipse(D2D1::Point2F(r.left + 12.0f, (r.top + r.bottom) * 0.5f), 5.5f, 5.5f), swatch.Get());
+            }
+            DrawTextStr(rt, labels[i], valFmt.Get(),
+                D2D1::RectF(r.left + (i == 1 ? 3.0f : 22.0f), r.top, r.right - 3.0f, r.bottom),
+                textMain.Get());
+            hitRegions_.push_back({ r, kinds[i], selected.id, 0 });
+        }
+    } else if (hasAccent) {
         DrawTextStr(rt, L"COLOR PRINCIPAL", secFmt.Get(), D2D1::RectF(left, y, left + halfW, y + 18.0f), textSub.Get());
         for (int i = 0; i < kAccentPaletteCount; ++i) {
             const float cx = left + 16.0f + i * 40.0f;
@@ -1792,7 +1904,9 @@ void WidgetManagerWindow::DrawEditWidgetPage(
             };
             const ToggleItem toggles[5] = {
                 { HitKind::Toggle24Hour,         L"24 h",     selected.use24Hour },
-                { HitKind::ToggleSeconds,        L"Segundos", selected.showSeconds },
+                { isSplitXL ? HitKind::CycleClockBorderWidth : HitKind::ToggleSeconds,
+                  isSplitXL ? L"Grosor" : L"Segundos",
+                  isSplitXL ? selected.clockBorderWidth > 0 : selected.showSeconds },
                 { HitKind::ToggleDate,           L"Fecha",    selected.showDate },
                 { HitKind::ToggleShowBorder,     L"Borde",    selected.showBorder },
                 { HitKind::ToggleShowBackground, L"Fondo",    selected.showBackground }
@@ -1811,7 +1925,13 @@ void WidgetManagerWindow::DrawEditWidgetPage(
                 const bool isHov = (hoveredKind_ == toggles[i].kind);
                 rt->FillRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), isHov ? cardHov.Get() : cardBg.Get());
                 rt->DrawRoundedRectangle(D2D1::RoundedRect(r, 8.0f, 8.0f), toggles[i].on ? accent.Get() : border.Get(), toggles[i].on ? 1.5f : 1.0f);
-                DrawTextStr(rt, toggles[i].label, lblFmt.Get(), r, toggles[i].on ? textMain.Get() : textSub.Get());
+                wchar_t thicknessLabel[24]{};
+                const wchar_t* toggleLabel = toggles[i].label;
+                if (isSplitXL && i == 1) {
+                    std::swprintf(thicknessLabel, 24, L"Grosor %d px", selected.clockBorderWidth);
+                    toggleLabel = thicknessLabel;
+                }
+                DrawTextStr(rt, toggleLabel, lblFmt.Get(), r, toggles[i].on ? textMain.Get() : textSub.Get());
                 hitRegions_.push_back({ r, toggles[i].kind, selected.id, 0 });
             }
         } else if (isMusic) {
@@ -1825,6 +1945,12 @@ void WidgetManagerWindow::DrawEditWidgetPage(
         } else {
             DrawTextStr(rt, L"VISTA MENSUAL", secFmt.Get(), D2D1::RectF(opLeft, y, right, y + 18.0f), textSub.Get());
             DrawTextStr(rt, L"El día actual se resalta automáticamente.", backFmt.Get(), D2D1::RectF(opLeft, y + 22.0f, right, y + 52.0f), textSub.Get());
+            const D2D1_RECT_F borderToggle = D2D1::RectF(opLeft, y + 60.0f, right, y + 92.0f);
+            const bool borderHovered = hoveredKind_ == HitKind::ToggleShowBorder;
+            rt->FillRoundedRectangle(D2D1::RoundedRect(borderToggle, 8.0f, 8.0f), borderHovered ? cardHov.Get() : cardBg.Get());
+            rt->DrawRoundedRectangle(D2D1::RoundedRect(borderToggle, 8.0f, 8.0f), selected.showBorder ? accent.Get() : border.Get(), selected.showBorder ? 1.5f : 1.0f);
+            DrawTextStr(rt, selected.showBorder ? L"Borde: Sí" : L"Borde: No", lblFmt.Get(), borderToggle, selected.showBorder ? textMain.Get() : textSub.Get());
+            hitRegions_.push_back({ borderToggle, HitKind::ToggleShowBorder, selected.id, 0 });
         }
     }
 

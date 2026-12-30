@@ -16,6 +16,7 @@ enum MenuCommandId : UINT {
     kCmdStyleAnalog = 11,
     kCmdStyleSplit = 12,
     kCmdStyleNeon = 13,
+    kCmdStyleSplitXL = 14,
     kCmdToggleFormat = 20,
     kCmdToggleSeconds = 21,
     kCmdToggleDate = 22,
@@ -222,7 +223,10 @@ void ClockWidget::DrawClockCard(
     );
     const float cardW = card.rect.right - card.rect.left;
     const float cardH = card.rect.bottom - card.rect.top;
-    const float innerPad = std::clamp(minDim * 0.09f, 8.0f, 18.0f);
+    const bool isSplitXL = config.style == ClockStyle::SplitXL;
+    const float innerPad = isSplitXL
+        ? std::clamp(minDim * 0.045f, 4.0f, 9.0f)
+        : std::clamp(minDim * 0.09f, 8.0f, 18.0f);
     const float innerL = card.rect.left + innerPad;
     const float innerR = card.rect.right - innerPad;
     const float innerT = card.rect.top + innerPad * 0.85f;
@@ -238,11 +242,13 @@ void ClockWidget::DrawClockCard(
     }
 
     const D2D1_COLOR_F accentColor = RgbToColorF(config.accentRgb, 0.94f);
-    const D2D1_COLOR_F borderColor = dragging
+    const D2D1_COLOR_F borderColor = isSplitXL
+        ? RgbToColorF(config.clockBorderRgb, hovered || dragging ? 0.96f : 0.82f)
+        : (dragging
         ? RgbToColorF(config.accentRgb, 0.80f)
         : (config.style == ClockStyle::Neon
             ? RgbToColorF(config.accentRgb, hovered ? 0.65f : 0.42f)
-            : D2D1::ColorF(1.0f, 1.0f, 1.0f, hovered ? 0.28f : 0.14f));
+            : D2D1::ColorF(1.0f, 1.0f, 1.0f, hovered ? 0.28f : 0.14f)));
 
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> bgBrush;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> borderBrush;
@@ -252,7 +258,10 @@ void ClockWidget::DrawClockCard(
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> trackBrush;
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> warnBrush;
 
-    rt->CreateSolidColorBrush(D2D1::ColorF(0.055f, 0.075f, 0.115f, bgAlpha), bgBrush.GetAddressOf());
+    rt->CreateSolidColorBrush(
+        isSplitXL ? RgbToColorF(config.clockBackgroundRgb, bgAlpha) : D2D1::ColorF(0.055f, 0.075f, 0.115f, bgAlpha),
+        bgBrush.GetAddressOf()
+    );
     rt->CreateSolidColorBrush(borderColor, borderBrush.GetAddressOf());
     rt->CreateSolidColorBrush(RgbToColorF(config.accentRgb, 0.96f), primaryBrush.GetAddressOf());
     rt->CreateSolidColorBrush(D2D1::ColorF(0.75f, 0.80f, 0.88f, 0.78f), secondaryBrush.GetAddressOf());
@@ -265,7 +274,10 @@ void ClockWidget::DrawClockCard(
         rt->FillRoundedRectangle(card, bgBrush.Get());
     }
     if (config.showBorder) {
-        rt->DrawRoundedRectangle(card, borderBrush.Get(), (dragging || config.style == ClockStyle::Neon) ? 1.5f : 1.0f);
+        const float borderWidth = isSplitXL
+            ? static_cast<float>(std::clamp(config.clockBorderWidth, 1, 10))
+            : ((dragging || config.style == ClockStyle::Neon) ? 1.5f : 1.0f);
+        rt->DrawRoundedRectangle(card, borderBrush.Get(), borderWidth);
     }
 
     Microsoft::WRL::ComPtr<ID2D1Factory> factory;
@@ -374,6 +386,52 @@ void ClockWidget::DrawClockCard(
             const float dateSize = std::clamp(std::min(width * 0.095f, height * 0.082f), 9.5f, 18.0f);
             auto dateFmt = CreateFormat(dwriteFactory, L"Segoe UI", DWRITE_FONT_WEIGHT_MEDIUM, dateSize, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_FAR);
             DrawTextBox(rt, time.dateText, dateFmt.Get(), D2D1::RectF(innerL, innerT, innerR, innerB), secondaryBrush.Get());
+        }
+        break;
+    }
+
+    case ClockStyle::SplitXL: {
+        const float dateReserve = config.showDate ? std::clamp(cardH * 0.14f, 11.0f, 28.0f) : 0.0f;
+        const float timeAreaH = std::max(1.0f, innerH - dateReserve);
+        const bool vertical = config.gridCols == 2 && config.gridRows == 2;
+        const float fitLimit = vertical
+            ? std::min(timeAreaH * 0.50f, innerW * 0.82f)
+            : std::min(timeAreaH * 0.94f, innerW * 0.36f);
+        const float timeSize = config.clockFontSize > 0
+            ? std::min(static_cast<float>(config.clockFontSize), std::max(12.0f, fitLimit))
+            : std::max(12.0f, fitLimit);
+        const wchar_t* family = config.customFontFamily.empty()
+            ? L"Segoe UI Variable Display"
+            : config.customFontFamily.c_str();
+        auto timeFmt = CreateFormat(dwriteFactory, family, DWRITE_FONT_WEIGHT_SEMI_BOLD, timeSize, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        if (timeFmt.Get() == nullptr && !config.customFontFamily.empty()) {
+            timeFmt = CreateFormat(dwriteFactory, L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_SEMI_BOLD, timeSize, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        }
+        if (vertical) {
+            const float timeBottom = innerT + timeAreaH;
+            const float midY = innerT + timeAreaH * 0.5f;
+            DrawTextBox(rt, time.hourText, timeFmt.Get(), D2D1::RectF(innerL, innerT, innerR, midY), primaryBrush.Get());
+            DrawTextBox(rt, time.minuteText, timeFmt.Get(), D2D1::RectF(innerL, midY, innerR, timeBottom), accentBrush.Get());
+        } else {
+            DrawTextBox(
+                rt,
+                time.timeText,
+                timeFmt.Get(),
+                D2D1::RectF(innerL, innerT, innerR, innerT + timeAreaH),
+                primaryBrush.Get()
+            );
+        }
+
+        if (config.showDate) {
+            const float dateSize = std::clamp(std::min(width * 0.055f, height * 0.12f), 9.0f, 20.0f);
+            auto dateFmt = CreateFormat(dwriteFactory, family, DWRITE_FONT_WEIGHT_MEDIUM, dateSize, DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+            DrawTextBox(
+                rt,
+                time.dateText,
+                dateFmt.Get(),
+                D2D1::RectF(innerL, card.rect.bottom - dateReserve, innerR, innerB),
+                secondaryBrush.Get()
+            );
         }
         break;
     }
@@ -548,10 +606,16 @@ void ClockWidget::OnContextMenu(POINT screenPt) {
     ::AppendMenuW(styleMenu, MF_STRING | (config_.style == ClockStyle::Analog ? MF_CHECKED : 0), kCmdStyleAnalog, L"Analógico");
     ::AppendMenuW(styleMenu, MF_STRING | (config_.style == ClockStyle::Split ? MF_CHECKED : 0), kCmdStyleSplit, L"Split");
     ::AppendMenuW(styleMenu, MF_STRING | (config_.style == ClockStyle::Neon ? MF_CHECKED : 0), kCmdStyleNeon, L"Anillo");
+    ::AppendMenuW(styleMenu, MF_STRING | (config_.style == ClockStyle::SplitXL ? MF_CHECKED : 0), kCmdStyleSplitXL, L"Split XL");
     ::AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(styleMenu), L"Estilo de diseño");
 
     ::AppendMenuW(menu, MF_STRING | (config_.use24Hour ? MF_CHECKED : 0), kCmdToggleFormat, L"Formato 24 horas");
-    ::AppendMenuW(menu, MF_STRING | (config_.showSeconds ? MF_CHECKED : 0), kCmdToggleSeconds, L"Mostrar segundos");
+    ::AppendMenuW(
+        menu,
+        config_.style == ClockStyle::SplitXL ? MF_STRING | MF_GRAYED : MF_STRING | (config_.showSeconds ? MF_CHECKED : 0),
+        kCmdToggleSeconds,
+        config_.style == ClockStyle::SplitXL ? L"Segundos no disponibles en Split XL" : L"Mostrar segundos"
+    );
     ::AppendMenuW(menu, MF_STRING | (config_.showDate ? MF_CHECKED : 0), kCmdToggleDate, L"Mostrar fecha");
     ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
@@ -614,6 +678,12 @@ void ClockWidget::OnContextMenu(POINT screenPt) {
         break;
     case kCmdStyleNeon:
         config_.style = ClockStyle::Neon; Render(); NotifyConfigChanged();
+        break;
+    case kCmdStyleSplitXL:
+        config_.style = ClockStyle::SplitXL;
+        config_.showSeconds = false;
+        Render();
+        NotifyConfigChanged();
         break;
     case kCmdToggleFormat:
         config_.use24Hour = !config_.use24Hour; timeSnapshot_ = CaptureLocalTime(config_.use24Hour); Render(); NotifyConfigChanged();

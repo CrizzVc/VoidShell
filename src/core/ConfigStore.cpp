@@ -86,6 +86,8 @@ bool ConfigStore::Load(std::vector<ClockConfig>& outWidgets, std::uint32_t& outN
     auto flushCurrent = [&]() {
         if (inWidget) {
             current.opacity = std::clamp(current.opacity, 0.25f, 0.96f);
+            current.clockBorderWidth = std::clamp(current.clockBorderWidth, 1, 10);
+            current.clockFontSize = std::clamp(current.clockFontSize, 0, 200);
             if (current.kind == WidgetKind::Image) {
                 current.gridCols = std::clamp(current.gridCols, kImageMinCells, kImageMaxCols);
                 current.gridRows = std::clamp(current.gridRows, kImageMinCells, kImageMaxCells);
@@ -156,6 +158,16 @@ bool ConfigStore::Load(std::vector<ClockConfig>& outWidgets, std::uint32_t& outN
                 current.backgroundRgb = static_cast<std::uint32_t>(std::stoul(val, nullptr, 16)) & 0xFFFFFFu;
             } else if (key == "calendar_font") {
                 current.calendarFontRgb = static_cast<std::uint32_t>(std::stoul(val, nullptr, 16)) & 0xFFFFFFu;
+            } else if (key == "clock_background") {
+                current.clockBackgroundRgb = static_cast<std::uint32_t>(std::stoul(val, nullptr, 16)) & 0xFFFFFFu;
+            } else if (key == "clock_border") {
+                current.clockBorderRgb = static_cast<std::uint32_t>(std::stoul(val, nullptr, 16)) & 0xFFFFFFu;
+            } else if (key == "clock_border_width") {
+                current.clockBorderWidth = std::stoi(val);
+            } else if (key == "clock_font_size") {
+                current.clockFontSize = std::stoi(val);
+            } else if (key == "clock_font") {
+                current.customFontFamily = Utf8ToWide(val);
             } else if (key == "opacity") {
                 current.opacity = std::stof(val);
             } else if (key == "col") {
@@ -219,6 +231,17 @@ bool ConfigStore::Save(const std::vector<ClockConfig>& widgets, std::uint32_t ne
         out << "music_style=" << WideToUtf8(MusicStyleId(w.musicStyle)) << "\n";
         out << "blur_bg=" << (w.blurArtBackground ? 1 : 0) << "\n";
         out << "accent=" << WideToUtf8(accentBuf) << "\n";
+        if (w.kind == WidgetKind::Clock) {
+            wchar_t clockBackgroundBuf[16]{};
+            wchar_t clockBorderBuf[16]{};
+            std::swprintf(clockBackgroundBuf, sizeof(clockBackgroundBuf) / sizeof(wchar_t), L"%06X", w.clockBackgroundRgb & 0xFFFFFFu);
+            std::swprintf(clockBorderBuf, sizeof(clockBorderBuf) / sizeof(wchar_t), L"%06X", w.clockBorderRgb & 0xFFFFFFu);
+            out << "clock_background=" << WideToUtf8(clockBackgroundBuf) << "\n";
+            out << "clock_border=" << WideToUtf8(clockBorderBuf) << "\n";
+            out << "clock_border_width=" << std::clamp(w.clockBorderWidth, 1, 10) << "\n";
+            out << "clock_font_size=" << std::clamp(w.clockFontSize, 0, 200) << "\n";
+            out << "clock_font=" << WideToUtf8(w.customFontFamily) << "\n";
+        }
         if (w.kind == WidgetKind::Calendar) {
             wchar_t backgroundBuf[16]{};
             wchar_t fontBuf[16]{};

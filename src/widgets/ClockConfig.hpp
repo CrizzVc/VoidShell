@@ -27,7 +27,8 @@ enum class ClockStyle : int {
     Minimal = 0,
     Analog = 1,
     Split = 2,
-    Neon = 3
+    Neon = 3,
+    SplitXL = 4
 };
 
 enum class MusicStyle : int {
@@ -75,6 +76,7 @@ inline constexpr const wchar_t* ClockStyleName(ClockStyle style) noexcept {
     case ClockStyle::Analog:  return L"Analógico";
     case ClockStyle::Split:   return L"Split";
     case ClockStyle::Neon:    return L"Anillo";
+    case ClockStyle::SplitXL: return L"Split XL";
     default:                  return L"Minimal";
     }
 }
@@ -85,6 +87,7 @@ inline constexpr const wchar_t* ClockStyleId(ClockStyle style) noexcept {
     case ClockStyle::Analog:  return L"analog";
     case ClockStyle::Split:   return L"split";
     case ClockStyle::Neon:    return L"neon";
+    case ClockStyle::SplitXL: return L"split_xl";
     default:                  return L"minimal";
     }
 }
@@ -93,6 +96,7 @@ inline ClockStyle ParseClockStyle(const std::wstring& value) noexcept {
     if (value == L"analog") return ClockStyle::Analog;
     if (value == L"split")  return ClockStyle::Split;
     if (value == L"neon")   return ClockStyle::Neon;
+    if (value == L"split_xl") return ClockStyle::SplitXL;
     return ClockStyle::Minimal;
 }
 
@@ -147,6 +151,11 @@ struct ClockConfig {
     std::uint32_t accentRgb = 0x60A5FA;
     std::uint32_t backgroundRgb = 0x263967;
     std::uint32_t calendarFontRgb = 0xF5F7FF; // 0xRRGGBB
+    std::uint32_t clockBackgroundRgb = 0x263967;
+    std::uint32_t clockBorderRgb = 0x60A5FA;
+    int clockBorderWidth = 2;
+    int clockFontSize = 0;
+    std::wstring customFontFamily;
     float opacity = 0.72f; // Background card opacity [0.25 .. 0.96]
     int gridCol = 0;
     int gridRow = 0;

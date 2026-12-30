@@ -492,8 +492,14 @@ std::uint32_t VoidShellApp::AddNewWidget(WidgetKind kind, ClockStyle initialStyl
         cfg.style = initialStyle;
         cfg.accentRgb = kAccentPalette[static_cast<int>(initialStyle) % kAccentPaletteCount].rgb;
         cfg.opacity = 0.72f;
-        cfg.gridCols = 2;
-        cfg.gridRows = 2;
+        if (initialStyle == ClockStyle::SplitXL) {
+            cfg.gridCols = 3;
+            cfg.gridRows = 1;
+            cfg.showSeconds = false;
+        } else {
+            cfg.gridCols = 2;
+            cfg.gridRows = 2;
+        }
     }
     cfg.name = nameBuf;
     cfg.hasSavedPosition = true;
