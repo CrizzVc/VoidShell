@@ -664,7 +664,8 @@ void MusicWidget::DrawMusicCard(
     }
 
     const D2D1_ROUNDED_RECT cardRR = D2D1::RoundedRect(l.card, radius, radius);
-    const bool useBlurredBackdrop = (config.blurArtBackground && blurredArtBitmap != nullptr && !splitLight32);
+    const bool solidBackdrop = config.musicStyle == MusicStyle::Solid;
+    const bool useBlurredBackdrop = config.blurArtBackground && blurredArtBitmap && !solidBackdrop;
 
     const bool lightStyle = (layoutStyle == MusicStyle::SplitLight);
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> borderBrush, highlightBrush, warnBrush;
@@ -704,7 +705,7 @@ void MusicWidget::DrawMusicCard(
         rt->CreateSolidColorBrush(D2D1::ColorF(0.60f, 0.60f, 0.62f, 0.85f), badgeBg.GetAddressOf());
         rt->CreateSolidColorBrush(D2D1::ColorF(0.99f, 0.99f, 0.99f, 0.98f), whiteBrush.GetAddressOf());
 
-        if (splitLight32) {
+        if (solidBackdrop) {
             const float flatR = static_cast<float>(media.artDominantRed) / 255.0f;
             const float flatG = static_cast<float>(media.artDominantGreen) / 255.0f;
             const float flatB = static_cast<float>(media.artDominantBlue) / 255.0f;
@@ -746,15 +747,15 @@ void MusicWidget::DrawMusicCard(
             pushedClip = true;
         }
 
-        if (splitLight32 && flatBrush) {
+        if (flatBrush) {
             rt->FillRoundedRectangle(cardRR, flatBrush.Get());
         } else if (useBlurredBackdrop) {
             DrawBitmapAspectFill(rt, blurredArtBitmap, l.card);
         }
 
-        // Right light/frosted panel
-        if (!splitLight32) {
-            rt->FillRectangle(l.rightPanel, panelBrush.Get());
+        // In 3x2 the inset artwork and captions share the full panel.
+        if (!flatBrush) {
+            rt->FillRectangle(splitLight32 ? l.card : l.rightPanel, panelBrush.Get());
         }
 
         // Left album art
