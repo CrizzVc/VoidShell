@@ -676,14 +676,40 @@ void MusicWidget::DrawMusicCard(
             rt->FillRectangle(l.rightPanel, panelBrush.Get());
         }
 
-        // Left full-height album art
-        if (artBitmap != nullptr) {
-            DrawBitmapAspectFill(rt, artBitmap, l.art);
+        // Left album art
+        if (splitLight32) {
+            const float artSize = l.art.right - l.art.left;
+            const float artRadius = radius * artSize / std::max(1.0f, std::min(cw, ch));
+            const D2D1_ROUNDED_RECT artRR = D2D1::RoundedRect(l.art, artRadius, artRadius);
+            Microsoft::WRL::ComPtr<ID2D1RoundedRectangleGeometry> artClip;
+            Microsoft::WRL::ComPtr<ID2D1Layer> artLayer;
+            const bool pushedArtClip = factory &&
+                SUCCEEDED(factory->CreateRoundedRectangleGeometry(artRR, artClip.GetAddressOf())) &&
+                SUCCEEDED(rt->CreateLayer(artLayer.GetAddressOf()));
+            if (pushedArtClip) {
+                rt->PushLayer(D2D1::LayerParameters(l.art, artClip.Get()), artLayer.Get());
+            }
+            if (artBitmap != nullptr) {
+                DrawBitmapAspectFill(rt, artBitmap, l.art);
+            } else {
+                rt->FillRectangle(l.art, artBg.Get());
+                auto noteFmt = CreateTrimmedTextFormat(dwriteFactory, L"Segoe UI Symbol", DWRITE_FONT_WEIGHT_REGULAR, std::clamp(ch * 0.30f, 18.0f, 36.0f), DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                if (noteFmt) {
+                    rt->DrawText(L"♫", 1, noteFmt.Get(), l.art, whiteBrush.Get());
+                }
+            }
+            if (pushedArtClip) {
+                rt->PopLayer();
+            }
         } else {
-            rt->FillRectangle(l.art, artBg.Get());
-            auto noteFmt = CreateTrimmedTextFormat(dwriteFactory, L"Segoe UI Symbol", DWRITE_FONT_WEIGHT_REGULAR, std::clamp(ch * 0.30f, 18.0f, 36.0f), DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
-            if (noteFmt) {
-                rt->DrawText(L"♫", 1, noteFmt.Get(), l.art, whiteBrush.Get());
+            if (artBitmap != nullptr) {
+                DrawBitmapAspectFill(rt, artBitmap, l.art);
+            } else {
+                rt->FillRectangle(l.art, artBg.Get());
+                auto noteFmt = CreateTrimmedTextFormat(dwriteFactory, L"Segoe UI Symbol", DWRITE_FONT_WEIGHT_REGULAR, std::clamp(ch * 0.30f, 18.0f, 36.0f), DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+                if (noteFmt) {
+                    rt->DrawText(L"♫", 1, noteFmt.Get(), l.art, whiteBrush.Get());
+                }
             }
         }
 
