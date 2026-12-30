@@ -90,6 +90,12 @@ private:
         GoActiveWidgets,
         GoHome,
         BackToActive,
+        WallpaperPrev,
+        WallpaperNext,
+        WallpaperSelectIndex,
+        WallpaperApply,
+        WallpaperBrowse,
+        HomeClockSelectStyle,
         AddWithStyle,
         AddMusicWidget,
         AddImageWidget,
@@ -154,13 +160,22 @@ private:
     void ReleaseRenderTarget() noexcept;
     void Render();
 
-    void DrawSidebar(ID2D1HwndRenderTarget* rt, float w, float h, std::size_t activeCount);
+    void DrawTopNavBar(ID2D1HwndRenderTarget* rt, float w, std::size_t activeCount);
+    void DrawWallpaperBanner(ID2D1HwndRenderTarget* rt, float left, float right, float y, float bannerH);
     void DrawHomePage(ID2D1HwndRenderTarget* rt, float x0, float w, float h, const ClockTimeSnapshot& time, const MediaSnapshot& media);
-    void DrawActiveWidgetsPage(ID2D1HwndRenderTarget* rt, float x0, float w, float h, const std::vector<ClockConfig>& widgets, const ClockTimeSnapshot& time);
+    void DrawActiveWidgetsPage(ID2D1HwndRenderTarget* rt, float x0, float w, float h, const std::vector<ClockConfig>& widgets, const ClockTimeSnapshot& time, const MediaSnapshot& media);
     void DrawDesktopsPage(ID2D1HwndRenderTarget* rt, float x0, float w, float h);
     void DrawEditWidgetPage(ID2D1HwndRenderTarget* rt, float x0, float w, float h, const ClockConfig& selected, const ClockTimeSnapshot& time, const MediaSnapshot& media);
     void DrawSettingsPage(ID2D1HwndRenderTarget* rt, float x0, float w, float h, std::size_t activeCount);
     void SyncPreviewArtBitmap(ID2D1RenderTarget* rt, const MediaSnapshot& meta);
+
+    void RefreshWallpapers(bool preserveSelection = true);
+    void NavigateWallpaper(int delta);
+    void SelectWallpaperIndex(int index);
+    bool ApplySelectedWallpaper();
+    void BrowseCustomWallpaper();
+    void LoadCustomWallpapers(std::vector<std::wstring>& outPaths) const;
+    void SaveCustomWallpapers() const;
 
     void DrawHomeIcon(ID2D1RenderTarget* rt, float cx, float cy, ID2D1Brush* brush);
     void DrawGridIcon(ID2D1RenderTarget* rt, float cx, float cy, ID2D1Brush* brush);
@@ -230,9 +245,36 @@ private:
     };
     std::unordered_map<std::wstring, PreviewImageEntry> previewImageCache_;
 
+    struct PreviewAppIconEntry {
+        std::wstring key;
+        std::uint64_t stamp = 0;
+        Microsoft::WRL::ComPtr<ID2D1Bitmap> bitmap;
+    };
+    std::unordered_map<std::uint32_t, PreviewAppIconEntry> previewAppIconCache_;
+
+    struct WallpaperEntry {
+        std::wstring path;
+        std::wstring title;
+        std::wstring subtitle;
+        bool isCustom = false;
+    };
+    std::vector<WallpaperEntry> wallpapers_;
+    std::wstring currentWallpaperPath_;
+    int wallpaperIndex_ = 0;
+    int prevWallpaperIndex_ = 0;
+    float wallpaperSlideOffset_ = 0.0f;
+    bool wallpapersLoaded_ = false;
+    D2D1_RECT_F bannerRect_{};
+    D2D1_POINT_2F lastMouseDip_{};
+
+    ClockStyle homeClockStyle_ = ClockStyle::Minimal;
+    MusicStyle homeMusicStyle_ = MusicStyle::ClassicDark;
+
     ID2D1Bitmap* GetPreviewImageBitmap(ID2D1RenderTarget* rt, const std::wstring& path);
+    ID2D1Bitmap* GetPreviewAppIconBitmap(ID2D1RenderTarget* rt, const ClockConfig& cfg);
 
     static constexpr UINT_PTR kPreviewTimerId = 3001;
+    static constexpr UINT_PTR kSlideTimerId = 3002;
 };
 
 } // namespace voidshell

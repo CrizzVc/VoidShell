@@ -165,7 +165,7 @@ void CalendarWidget::DrawCalendarCard(
 
     const float cardW = card.rect.right - card.rect.left;
     const float cardH = card.rect.bottom - card.rect.top;
-    const float padX = std::clamp(cardW * 0.055f, 7.0f, 20.0f);
+    const float padX = std::clamp(cardW * 0.055f, 4.0f, 20.0f);
     const float headerH = cardH * 0.22f;
     const float weekdayH = cardH * 0.12f;
     const float gridTop = card.rect.top + headerH + weekdayH;
@@ -184,23 +184,27 @@ void CalendarWidget::DrawCalendarCard(
         return static_cast<wchar_t>(std::towupper(ch));
     });
 
-    const float titleSize = std::clamp(std::min(cardW * 0.052f, headerH * 0.39f), 12.0f, 26.0f);
+    const bool compactPreview = cardW < 155.0f;
+    const float titleSize = std::clamp(std::min(cardW * 0.058f, headerH * 0.44f), 6.0f, 26.0f);
     auto titleFormat = MakeFormat(dwriteFactory, titleSize, DWRITE_FONT_WEIGHT_BOLD);
-    auto arrowFormat = MakeFormat(dwriteFactory, std::clamp(titleSize * 1.35f, 16.0f, 32.0f), DWRITE_FONT_WEIGHT_REGULAR);
+    auto arrowFormat = MakeFormat(dwriteFactory, std::clamp(titleSize * 1.35f, 8.0f, 32.0f), DWRITE_FONT_WEIGHT_REGULAR);
+    const float arrowPad = compactPreview ? 10.0f : 24.0f;
     DrawText(rt, monthTitle, titleFormat.Get(),
-        D2D1::RectF(card.rect.left + padX + 24.0f, card.rect.top, card.rect.right - padX - 24.0f, card.rect.top + headerH),
+        D2D1::RectF(card.rect.left + padX + arrowPad, card.rect.top, card.rect.right - padX - arrowPad, card.rect.top + headerH),
         textBrush.Get());
-    DrawText(rt, L"‹", arrowFormat.Get(),
-        D2D1::RectF(card.rect.left + padX * 0.2f, card.rect.top, card.rect.left + padX + 18.0f, card.rect.top + headerH),
-        textBrush.Get());
-    DrawText(rt, L"›", arrowFormat.Get(),
-        D2D1::RectF(card.rect.right - padX - 18.0f, card.rect.top, card.rect.right - padX * 0.2f, card.rect.top + headerH),
-        textBrush.Get());
+    if (!compactPreview) {
+        DrawText(rt, L"‹", arrowFormat.Get(),
+            D2D1::RectF(card.rect.left + padX * 0.2f, card.rect.top, card.rect.left + padX + 18.0f, card.rect.top + headerH),
+            textBrush.Get());
+        DrawText(rt, L"›", arrowFormat.Get(),
+            D2D1::RectF(card.rect.right - padX - 18.0f, card.rect.top, card.rect.right - padX * 0.2f, card.rect.top + headerH),
+            textBrush.Get());
+    }
 
     SYSTEMTIME weekdayDate{};
     weekdayDate.wYear = 2024;
     weekdayDate.wMonth = 1;
-    auto weekdayFormat = MakeFormat(dwriteFactory, std::clamp(std::min(cellW * 0.34f, weekdayH * 0.42f), 8.0f, 15.0f), DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    auto weekdayFormat = MakeFormat(dwriteFactory, std::clamp(std::min(cellW * 0.36f, weekdayH * 0.56f), 4.5f, 15.0f), DWRITE_FONT_WEIGHT_SEMI_BOLD);
     for (int col = 0; col < 7; ++col) {
         weekdayDate.wDay = static_cast<WORD>(col + 1);
         std::wstring weekday = FormatDate(weekdayDate, L"ddd");
@@ -208,12 +212,15 @@ void CalendarWidget::DrawCalendarCard(
             constexpr const wchar_t* fallbackDays[] = { L"Mon", L"Tue", L"Wed", L"Thu", L"Fri", L"Sat", L"Sun" };
             weekday = fallbackDays[col];
         }
+        if (compactPreview && weekday.size() > 1) {
+            weekday.resize(1);
+        }
         DrawText(rt, weekday, weekdayFormat.Get(),
             D2D1::RectF(card.rect.left + padX + col * cellW, card.rect.top + headerH, card.rect.left + padX + (col + 1) * cellW, gridTop),
             mutedBrush.Get());
     }
 
-    auto dayFormat = MakeFormat(dwriteFactory, std::clamp(std::min(cellW * 0.42f, cellH * 0.38f), 9.0f, 22.0f), DWRITE_FONT_WEIGHT_MEDIUM);
+    auto dayFormat = MakeFormat(dwriteFactory, std::clamp(std::min(cellW * 0.44f, cellH * 0.48f), 4.8f, 22.0f), DWRITE_FONT_WEIGHT_MEDIUM);
     for (int index = 0; index < rowCount * 7; ++index) {
         int day = index - firstWeekday + 1;
         bool inCurrentMonth = true;
