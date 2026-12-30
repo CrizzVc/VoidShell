@@ -18,6 +18,7 @@ enum MusicMenuCmd : UINT {
     kCmdStyleSplitLight = 6,
     kCmdStylePanoramic = 8,
     kCmdStyleSolid = 1010,
+    kCmdToggleBorder = 9,
     kCmdToggleBlur = 7,
     kCmdPlayPause = 10,
     kCmdPrev = 11,
@@ -287,6 +288,12 @@ void DrawBitmapAspectFill(ID2D1RenderTarget* rt, ID2D1Bitmap* bmp, const D2D1_RE
     rt->DrawBitmap(bmp, destRect, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, srcRect);
 }
 
+MusicStyle PlayerLayoutStyle(const ClockConfig& cfg) noexcept {
+    if (cfg.musicStyle == MusicStyle::Solid && cfg.gridCols == 3 && cfg.gridRows == 2)
+        return MusicStyle::SplitLight;
+    return cfg.musicStyle;
+}
+
 struct SolidLayout {
     D2D1_RECT_F card;
     float w,h,s,split;
@@ -299,7 +306,7 @@ struct SolidLayout {
 };
 
 void DrawSolidPlayer(ID2D1RenderTarget* rt,IDWriteFactory* dw,D2D1_RECT_F b,
-                     const MediaSnapshot& m,ID2D1Bitmap* art,bool hoverPlay,bool hoverSpotify) {
+                     const MediaSnapshot& m,ID2D1Bitmap* art,bool hoverPlay,bool hoverSpotify,bool showBorder) {
     using namespace D2D1;
     using Microsoft::WRL::ComPtr;
     SolidLayout l(b);
@@ -325,6 +332,11 @@ void DrawSolidPlayer(ID2D1RenderTarget* rt,IDWriteFactory* dw,D2D1_RECT_F b,
         if (fmt && right>left) rt->DrawText(str.data(),UINT32(str.size()),fmt.Get(),
             RectF(left,cy-size*.8f,right,cy+size*.8f),ink.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
     };
+    if (showBorder) {
+        ink->SetOpacity(.22f);
+        rt->DrawRoundedRectangle(card,ink.Get(),1.f);
+        ink->SetOpacity(1);
+    }
     const float ax=x+s*.09f, ay=l.play.y-s*.265f;
     if (art) DrawBitmapAspectFill(rt,art,RectF(ax,ay,ax+s*.53f,ay+s*.53f));
     else DrawSpotifyBadge(rt,factory.Get(),Point2F(ax+s*.265f,l.play.y),s*.15f,ink.Get(),bg.Get());
@@ -613,11 +625,12 @@ void MusicWidget::DrawMusicCard(
         return;
     }
 
-    if (config.musicStyle == MusicStyle::Solid) {
-        DrawSolidPlayer(rt, dwriteFactory, bounds, media, artBitmap, hoverControl==kCtrlPlayPause, hoverControl==kCtrlSpotify);
+    const auto layoutStyle = PlayerLayoutStyle(config);
+    if (layoutStyle == MusicStyle::Solid) {
+        DrawSolidPlayer(rt, dwriteFactory, bounds, media, artBitmap, hoverControl==kCtrlPlayPause, hoverControl==kCtrlSpotify, config.showBorder);
         return;
     }
-    const MusicLayout l = ComputeLayout(bounds, config.musicStyle, config.gridCols, config.gridRows);
+    const MusicLayout l = ComputeLayout(bounds, layoutStyle, config.gridCols, config.gridRows);
     const float cw = l.card.right - l.card.left;
     const float ch = l.card.bottom - l.card.top;
     if (cw < 40.0f || ch < 36.0f) {
@@ -625,21 +638,21 @@ void MusicWidget::DrawMusicCard(
     }
     const bool compact = IsCompactStrip(cw, ch);
     const bool portraitPanoramic =
-        config.musicStyle == MusicStyle::PanoramicDark &&
+        layoutStyle == MusicStyle::PanoramicDark &&
         config.gridCols == 3 &&
         config.gridRows == 2;
-    const bool reducedSplit = config.musicStyle == MusicStyle::SplitLight &&
+    const bool reducedSplit = layoutStyle == MusicStyle::SplitLight &&
         config.gridRows == 2 && (config.gridCols == 3 || config.gridCols == 4);
     const bool onlyPlayAndNext = reducedSplit && config.gridCols == 3;
-    const bool splitLight32 = config.musicStyle == MusicStyle::SplitLight &&
+    const bool splitLight32 = layoutStyle == MusicStyle::SplitLight &&
         config.gridCols == 3 && config.gridRows == 2;
 
     Microsoft::WRL::ComPtr<ID2D1Factory> factory;
     rt->GetFactory(factory.GetAddressOf());
 
-    const float radius = config.musicStyle == MusicStyle::SplitLight
+    const float radius = layoutStyle == MusicStyle::SplitLight
     ? std::clamp(std::min(cw, ch) * 0.095f, 10.0f, 16.0f)
-    : (config.musicStyle == MusicStyle::PanoramicDark
+    : (layoutStyle == MusicStyle::PanoramicDark
         ? std::clamp(std::min(cw, ch) * 0.10f, 9.0f, 18.0f)
         : std::clamp(std::min(cw, ch) * 0.145f, 12.0f, 26.0f));
 
@@ -653,7 +666,7 @@ void MusicWidget::DrawMusicCard(
     const D2D1_ROUNDED_RECT cardRR = D2D1::RoundedRect(l.card, radius, radius);
     const bool useBlurredBackdrop = (config.blurArtBackground && blurredArtBitmap != nullptr && !splitLight32);
 
-    const bool lightStyle = (config.musicStyle == MusicStyle::SplitLight);
+    const bool lightStyle = (layoutStyle == MusicStyle::SplitLight);
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> borderBrush, highlightBrush, warnBrush;
     rt->CreateSolidColorBrush(
         dragging ? D2D1::ColorF(1.0f, 1.0f, 1.0f, lightStyle ? 0.55f : 0.42f)
@@ -676,7 +689,7 @@ void MusicWidget::DrawMusicCard(
     const double pos = media.EstimatedPositionSeconds();
     const double frac = (dur > 0.0) ? std::clamp(pos / dur, 0.0, 1.0) : 0.0;
 
-    if (config.musicStyle == MusicStyle::SplitLight) {
+    if (layoutStyle == MusicStyle::SplitLight) {
         Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> panelBrush, titleBrush, subBrush, trackBg, trackFill, iconBrush, hoverPill, artBg, badgeBg, whiteBrush;
         Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> flatBrush, flatTitleBrush, flatSubBrush, flatControlBrush, flatIconBrush;
         const float tintAlpha = useBlurredBackdrop ? std::clamp(bgAlpha * 0.72f, 0.42f, 0.76f) : bgAlpha;
@@ -784,7 +797,7 @@ void MusicWidget::DrawMusicCard(
         if (pushedClip) {
             rt->PopLayer();
         }
-        rt->DrawRoundedRectangle(cardRR, borderBrush.Get(), dragging ? 1.5f : 1.0f);
+        if (config.showBorder) rt->DrawRoundedRectangle(cardRR, borderBrush.Get(), dragging ? 1.5f : 1.0f);
 
         // Right panel typography & controls
         if (splitLight32) {
@@ -964,7 +977,7 @@ void MusicWidget::DrawMusicCard(
         return;
     }
 
-    if (config.musicStyle == MusicStyle::PanoramicDark) {
+    if (layoutStyle == MusicStyle::PanoramicDark) {
         if (portraitPanoramic) {
             Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> bgBrush, titleBrush, subBrush, artBg, pillBrush, iconBrush;
             const float darkTintAlpha = useBlurredBackdrop ? std::clamp(bgAlpha * 0.58f, 0.30f, 0.66f) : bgAlpha;
@@ -990,7 +1003,7 @@ void MusicWidget::DrawMusicCard(
             } else {
                 rt->FillRoundedRectangle(cardRR, bgBrush.Get());
             }
-            rt->DrawRoundedRectangle(cardRR, borderBrush.Get(), dragging ? 1.5f : 1.0f);
+            if (config.showBorder) rt->DrawRoundedRectangle(cardRR, borderBrush.Get(), dragging ? 1.5f : 1.0f);
 
             const float artRadius = std::clamp((l.art.right - l.art.left) * 0.08f, 10.0f, 18.0f);
             const D2D1_ROUNDED_RECT artRR = D2D1::RoundedRect(l.art, artRadius, artRadius);
@@ -1149,7 +1162,7 @@ void MusicWidget::DrawMusicCard(
         } else {
             rt->FillRoundedRectangle(cardRR, bgBrush.Get());
         }
-        rt->DrawRoundedRectangle(cardRR, borderBrush.Get(), dragging ? 1.5f : 1.0f);
+        if (config.showBorder) rt->DrawRoundedRectangle(cardRR, borderBrush.Get(), dragging ? 1.5f : 1.0f);
 
         const float artRadius = std::clamp((l.art.right - l.art.left) * 0.055f, 5.0f, 10.0f);
         const D2D1_ROUNDED_RECT artRR = D2D1::RoundedRect(l.art, artRadius, artRadius);
@@ -1250,7 +1263,7 @@ void MusicWidget::DrawMusicCard(
     } else {
         rt->FillRoundedRectangle(cardRR, bgBrush.Get());
     }
-    rt->DrawRoundedRectangle(cardRR, borderBrush.Get(), dragging ? 1.5f : 1.0f);
+    if (config.showBorder) rt->DrawRoundedRectangle(cardRR, borderBrush.Get(), dragging ? 1.5f : 1.0f);
 
     // Album art thumbnail
     const float artSize = l.art.right - l.art.left;
@@ -1503,7 +1516,7 @@ void MusicWidget::OnRender(ID2D1DCRenderTarget* rt, float width, float height) {
 }
 
 int MusicWidget::HitTestControl(POINT clientPt) const noexcept {
-    if (config_.musicStyle == MusicStyle::Solid) {
+    if (PlayerLayoutStyle(config_) == MusicStyle::Solid) {
         SolidLayout l(D2D1::RectF(0,0,float(width()),float(height())));
         auto nearButton=[&](D2D1_POINT_2F center,float radius) {
             return std::hypot(clientPt.x-center.x,clientPt.y-center.y)<=radius*l.s;
@@ -1513,7 +1526,7 @@ int MusicWidget::HitTestControl(POINT clientPt) const noexcept {
     }
     const MusicLayout l = ComputeLayout(
         D2D1::RectF(0.0f, 0.0f, static_cast<float>(width()), static_cast<float>(height())),
-        config_.musicStyle,
+        PlayerLayoutStyle(config_),
         config_.gridCols,
         config_.gridRows
     );
@@ -1525,7 +1538,7 @@ int MusicWidget::HitTestControl(POINT clientPt) const noexcept {
     if (PtInRectF(l.nextHit, x, y))      return kCtrlNext;
     if (PtInRectF(l.progressHit, x, y))  return kCtrlSeek;
     if (PtInRectF(l.outputHit, x, y))    return kCtrlOutput;
-    if (config_.musicStyle == MusicStyle::SplitLight) {
+    if (PlayerLayoutStyle(config_) == MusicStyle::SplitLight) {
         if (PtInRectF(l.repeatHit, x, y)) return kCtrlRepeat;
         if (PtInRectF(l.likeHit, x, y))   return kCtrlLike;
     }
@@ -1563,7 +1576,7 @@ void MusicWidget::OnClick(POINT clientPt) {
         if (mediaMonitor_) {
             const MusicLayout l = ComputeLayout(
                 D2D1::RectF(0.0f, 0.0f, static_cast<float>(width()), static_cast<float>(height())),
-                config_.musicStyle,
+                PlayerLayoutStyle(config_),
                 config_.gridCols,
                 config_.gridRows
             );
@@ -1617,6 +1630,7 @@ void MusicWidget::OnContextMenu(POINT screenPt) {
     ::AppendMenuW(styleMenu, MF_STRING | (config_.musicStyle == MusicStyle::Solid ? MF_CHECKED : 0), kCmdStyleSolid, L"Color de portada");
     ::AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(styleMenu), L"Estilo de reproductor");
 
+    ::AppendMenuW(menu, MF_STRING | (config_.showBorder ? MF_CHECKED : 0), kCmdToggleBorder, L"Mostrar borde");
     if (config_.musicStyle != MusicStyle::Solid)
         ::AppendMenuW(menu, MF_STRING | (config_.blurArtBackground ? MF_CHECKED : 0), kCmdToggleBlur, L"Fondo difuminado (portada)");
     ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
@@ -1665,6 +1679,11 @@ void MusicWidget::OnContextMenu(POINT screenPt) {
         break;
     case kCmdStyleSolid:
         config_.musicStyle = MusicStyle::Solid; Render(); NotifyConfigChanged();
+        break;
+    case kCmdToggleBorder:
+        config_.showBorder = !config_.showBorder;
+        Render();
+        NotifyConfigChanged();
         break;
     case kCmdToggleBlur:
         config_.blurArtBackground = !config_.blurArtBackground; Render(); NotifyConfigChanged();

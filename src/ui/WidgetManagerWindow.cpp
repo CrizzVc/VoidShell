@@ -3290,16 +3290,22 @@ void WidgetManagerWindow::DrawEditWidgetPage(
                 DrawTextStr(rt, toggleLabel, lblFmt.Get(), r, toggles[i].on ? textMain.Get() : textSub.Get());
                 hitRegions_.push_back({ r, toggles[i].kind, selected.id, 0 });
             }
-        } else if (isMusic && selected.musicStyle == MusicStyle::Solid) {
-            DrawTextStr(rt, L"Color automático de la portada", backFmt.Get(), D2D1::RectF(opLeft, y, right, y + 48.0f), textSub.Get());
         } else if (isMusic) {
-            DrawTextStr(rt, L"FONDO Y APARIENCIA", secFmt.Get(), D2D1::RectF(opLeft, y, right, y + 18.0f), textSub.Get());
-            const D2D1_RECT_F blurToggle = D2D1::RectF(opLeft, y + 24.0f, right, y + 56.0f);
-            const bool isHov = (hoveredKind_ == HitKind::ToggleBlurBg);
-            rt->FillRoundedRectangle(D2D1::RoundedRect(blurToggle, 8.0f, 8.0f), isHov ? cardHov.Get() : cardBg.Get());
-            rt->DrawRoundedRectangle(D2D1::RoundedRect(blurToggle, 8.0f, 8.0f), selected.blurArtBackground ? accent.Get() : border.Get(), selected.blurArtBackground ? 1.5f : 1.0f);
-            DrawTextStr(rt, selected.blurArtBackground ? L"Portada difuminada: Activa" : L"Portada difuminada: Inactiva", lblFmt.Get(), blurToggle, selected.blurArtBackground ? textMain.Get() : textSub.Get());
-            hitRegions_.push_back({ blurToggle, HitKind::ToggleBlurBg, selected.id, 0 });
+            const bool solid = selected.musicStyle == MusicStyle::Solid;
+            DrawTextStr(rt, solid ? L"COLOR AUTOMÁTICO DE LA PORTADA" : L"FONDO Y APARIENCIA",
+                secFmt.Get(), D2D1::RectF(opLeft, y, right, y + 18.0f), textSub.Get());
+            auto option = [&](float x0, float x1, HitKind kind, const wchar_t* label, bool active) {
+                auto rect = D2D1::RectF(x0, y + 24.0f, x1, y + 56.0f);
+                auto shape = D2D1::RoundedRect(rect, 8.0f, 8.0f);
+                rt->FillRoundedRectangle(shape, hoveredKind_ == kind ? cardHov.Get() : cardBg.Get());
+                rt->DrawRoundedRectangle(shape, active ? accent.Get() : border.Get(), active ? 1.5f : 1.0f);
+                DrawTextStr(rt, label, lblFmt.Get(), rect, active ? textMain.Get() : textSub.Get());
+                hitRegions_.push_back({rect, kind, selected.id, 0});
+            };
+            const float mid = (opLeft + right) * .5f;
+            if (!solid) option(opLeft, mid - 4, HitKind::ToggleBlurBg, L"Difuminar portada", selected.blurArtBackground);
+            option(solid ? opLeft : mid + 4, right, HitKind::ToggleShowBorder,
+                   selected.showBorder ? L"Borde activado" : L"Borde desactivado", selected.showBorder);
         } else if (isCalendar) {
             DrawTextStr(rt, L"VISTA MENSUAL", secFmt.Get(), D2D1::RectF(opLeft, y, right, y + 18.0f), textSub.Get());
             DrawTextStr(rt, L"El día actual se resalta automáticamente.", backFmt.Get(), D2D1::RectF(opLeft, y + 22.0f, right, y + 52.0f), textSub.Get());
