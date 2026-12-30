@@ -96,6 +96,9 @@ bool ConfigStore::LoadFromFile(const std::wstring& path, std::vector<ClockConfig
                 current.gridCols = 1;
                 current.gridRows = 1;
                 current.showBorder = false;
+            } else if (current.kind == WidgetKind::Clock && current.style == ClockStyle::Batteries) {
+                current.gridCols = std::clamp(current.gridCols, 3, 4);
+                current.gridRows = 2;
             } else if (current.kind == WidgetKind::Image) {
                 current.gridCols = std::clamp(current.gridCols, kImageMinCells, kImageMaxCols);
                 current.gridRows = std::clamp(current.gridRows, kImageMinCells, kImageMaxCells);

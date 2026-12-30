@@ -1,5 +1,4 @@
 #include "widgets/MusicWidget.hpp"
-#include "widgets/Cards.hpp"
 
 #include <shellapi.h>
 
@@ -288,6 +287,69 @@ void DrawBitmapAspectFill(ID2D1RenderTarget* rt, ID2D1Bitmap* bmp, const D2D1_RE
     rt->DrawBitmap(bmp, destRect, 1.0f, D2D1_BITMAP_INTERPOLATION_MODE_LINEAR, srcRect);
 }
 
+struct SolidLayout {
+    D2D1_RECT_F card;
+    float w,h,s,split;
+    D2D1_POINT_2F play,badge;
+    explicit SolidLayout(D2D1_RECT_F b)
+        : card{b.left+2,b.top+2,b.right-2,b.bottom-2},
+          w(card.right-card.left),h(card.bottom-card.top),s(std::min(h,w*.5f)),
+          split(card.top+h*.70f),play{card.left+w*.825f,card.top+h*.36f},
+          badge{card.right-s*.16f,card.top+s*.16f} {}
+};
+
+void DrawSolidPlayer(ID2D1RenderTarget* rt,IDWriteFactory* dw,D2D1_RECT_F b,
+                     const MediaSnapshot& m,ID2D1Bitmap* art,bool hoverPlay,bool hoverSpotify) {
+    using namespace D2D1;
+    using Microsoft::WRL::ComPtr;
+    SolidLayout l(b);
+    if (l.s<4) return;
+    const float s=l.s, x=l.card.left, y=l.card.top;
+    const UINT32 rgb=art ? (m.artDominantRed<<16 | m.artDominantGreen<<8 | m.artDominantBlue) : 0x353535;
+    const bool light=((rgb>>16)*.299f+((rgb>>8)&255)*.587f+(rgb&255)*.114f)>155;
+    ComPtr<ID2D1SolidColorBrush> bg,ink;
+    ComPtr<ID2D1Factory> factory;
+    rt->GetFactory(&factory);
+    if (FAILED(rt->CreateSolidColorBrush(ColorF(rgb),&bg)) ||
+        FAILED(rt->CreateSolidColorBrush(ColorF(light?ColorF::Black:ColorF::White),&ink))) return;
+    auto card=RoundedRect(l.card,s*.14f,s*.14f);
+    rt->FillRoundedRectangle(card,bg.Get());
+    rt->PushAxisAlignedClip(RectF(x,l.split,l.card.right,l.card.bottom),D2D1_ANTIALIAS_MODE_ALIASED);
+    ink->SetOpacity(hoverSpotify?.17f:.085f);
+    rt->FillRoundedRectangle(card,ink.Get());
+    rt->PopAxisAlignedClip();
+    ink->SetOpacity(1);
+
+    auto text=[&](const std::wstring& str,float left,float right,float cy,float size,DWRITE_FONT_WEIGHT weight) {
+        auto fmt=CreateTrimmedTextFormat(dw,L"Segoe UI",weight,size,DWRITE_TEXT_ALIGNMENT_LEADING,DWRITE_PARAGRAPH_ALIGNMENT_CENTER);
+        if (fmt && right>left) rt->DrawText(str.data(),UINT32(str.size()),fmt.Get(),
+            RectF(left,cy-size*.8f,right,cy+size*.8f),ink.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
+    };
+    const float ax=x+s*.09f, ay=l.play.y-s*.265f;
+    if (art) DrawBitmapAspectFill(rt,art,RectF(ax,ay,ax+s*.53f,ay+s*.53f));
+    else DrawSpotifyBadge(rt,factory.Get(),Point2F(ax+s*.265f,l.play.y),s*.15f,ink.Get(),bg.Get());
+    text(m.title.empty()?L"Sin reproducción":m.title,x+s*.68f,l.play.x-s*.16f,l.play.y-s*.054f,s*.081f,DWRITE_FONT_WEIGHT_BOLD);
+    ink->SetOpacity(.88f);
+    text(m.artist,x+s*.68f,l.play.x-s*.16f,l.play.y+s*.056f,s*.079f,DWRITE_FONT_WEIGHT_NORMAL);
+    ink->SetOpacity(1);
+    float r=s*(hoverPlay?.13f:.119f);
+    rt->FillEllipse(Ellipse(l.play,r,r),ink.Get());
+    const auto [px,py]=l.play;
+    if (m.isPlaying) {
+        for (float side:{-1.f,1.f}) {
+            float bx=px+side*r*.18f;
+            rt->FillRectangle(RectF(bx-r*.075f,py-r*.36f,bx+r*.075f,py+r*.36f),bg.Get());
+        }
+    } else {
+        DrawTriangle(rt,factory.Get(),Point2F(px-r*.23f,py-r*.38f),Point2F(px+r*.43f,py),
+                     Point2F(px-r*.23f,py+r*.38f),bg.Get());
+    }
+    DrawSpotifyBadge(rt,factory.Get(),l.badge,s*.062f,ink.Get(),bg.Get());
+    float cx=x+l.w*.5f, cy=y+l.h*.85f;
+    DrawSpotifyBadge(rt,factory.Get(),Point2F(cx-s*.24f,cy),s*.089f,ink.Get(),bg.Get());
+    text(L"Abrir Spotify",cx-s*.10f,cx+s*.48f,cy,s*.081f,DWRITE_FONT_WEIGHT_BOLD);
+}
+
 } // namespace
 
 MusicWidget::MusicWidget(
@@ -552,7 +614,7 @@ void MusicWidget::DrawMusicCard(
     }
 
     if (config.musicStyle == MusicStyle::Solid) {
-        DrawSolidPlayer(rt, dwriteFactory, bounds, media, artBitmap);
+        DrawSolidPlayer(rt, dwriteFactory, bounds, media, artBitmap, hoverControl==kCtrlPlayPause, hoverControl==kCtrlSpotify);
         return;
     }
     const MusicLayout l = ComputeLayout(bounds, config.musicStyle, config.gridCols, config.gridRows);
@@ -1441,8 +1503,14 @@ void MusicWidget::OnRender(ID2D1DCRenderTarget* rt, float width, float height) {
 }
 
 int MusicWidget::HitTestControl(POINT clientPt) const noexcept {
-    if (config_.musicStyle == MusicStyle::Solid)
-        return clientPt.x >= width()*0.7f ? kCtrlPlayPause : kCtrlNone;
+    if (config_.musicStyle == MusicStyle::Solid) {
+        SolidLayout l(D2D1::RectF(0,0,float(width()),float(height())));
+        auto nearButton=[&](D2D1_POINT_2F center,float radius) {
+            return std::hypot(clientPt.x-center.x,clientPt.y-center.y)<=radius*l.s;
+        };
+        if (clientPt.y>=l.split || nearButton(l.badge,.09f)) return kCtrlSpotify;
+        return nearButton(l.play,.15f) ? kCtrlPlayPause : kCtrlNone;
+    }
     const MusicLayout l = ComputeLayout(
         D2D1::RectF(0.0f, 0.0f, static_cast<float>(width()), static_cast<float>(height())),
         config_.musicStyle,
@@ -1505,6 +1573,10 @@ void MusicWidget::OnClick(POINT clientPt) {
                 mediaMonitor_->SeekToFraction(frac);
             }
         }
+        break;
+    case kCtrlSpotify:
+        if (reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd(),L"open",L"spotify:",nullptr,nullptr,SW_SHOWNORMAL))<=32)
+            ShellExecuteW(hwnd(),L"open",L"https://open.spotify.com/",nullptr,nullptr,SW_SHOWNORMAL);
         break;
     case kCtrlOutput:
         ::ShellExecuteW(nullptr, L"open", L"ms-settings:sound", nullptr, nullptr, SW_SHOWNORMAL);

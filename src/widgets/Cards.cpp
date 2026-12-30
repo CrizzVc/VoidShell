@@ -408,19 +408,21 @@ void DrawPanel(ID2D1RenderTarget* rt,IDWriteFactory* dw,D2D1_RECT_F b,const Cloc
             else stats.refresh(performance,1);
         }
         if (!n) return;
-        bool grid=cfg.gridRows>=2 && cfg.gridCols<=3;
-        int cols=grid?std::min(n,2):n, rows=(n+cols-1)/cols;
-        float r=.395f*std::min(c.w/cols,c.h/rows);
+        bool grid=cfg.gridCols!=4;
+        int cols=grid?std::min(n,2):4, rows=(n+cols-1)/cols;
+        float r=grid ? .395f*std::min(c.w/cols,c.h/rows) : std::min(c.w*.087f,c.h*.197f);
         int index=0;
         for (auto id:cfg.indicators) {
-            if (id==Indicator::Empty) continue;
+            if (grid && id==Indicator::Empty) continue;
             int row=index/cols, col=index%cols;
             int inRow=std::min(cols,n-row*cols);
             float u=.5f+(col-(inRow-1)*.5f)/cols;
-            float v=(row+.5f)/rows;
+            if (!grid) u=.146f+col*.236f;
+            float v=grid?(row+.5f)/rows:.39f;
             ++index;
             int pct=-1;
             switch (id) {
+            case Indicator::Empty: break;
             case Indicator::Ram: pct=stats.value[0]; break;
             case Indicator::Gpu: pct=stats.value[1]; break;
             case Indicator::Cpu: pct=stats.value[2]; break;
@@ -437,6 +439,16 @@ void DrawPanel(ID2D1RenderTarget* rt,IDWriteFactory* dw,D2D1_RECT_F b,const Cloc
                 auto p=radial(x,y,r,k*.6f);
                 rt->DrawLine(p,radial(x,y,r,(k+1)*.6f),brush,r*.18f);
                 rt->FillEllipse(Ellipse(p,r*.09f,r*.09f),brush);
+            }
+            if (id==Indicator::Empty) continue;
+            if (!grid) {
+                if (pct<0 && window) continue;
+                indicatorIcon(c,id,x,y,r*.88f);
+                if (pct>=0) {
+                    std::wstring value=binary?(pct?L"Sí":L"No"):std::to_wstring(pct)+L"%";
+                    c.label(value,u,.77f,.23f,r*.68f);
+                }
+                continue;
             }
             bool label=r>=15;
             indicatorIcon(c,id,x,y-(label?r*.17f:0),r);
@@ -468,20 +480,5 @@ void DrawPanel(ID2D1RenderTarget* rt,IDWriteFactory* dw,D2D1_RECT_F b,const Cloc
     }
 }
 
-void DrawSolidPlayer(ID2D1RenderTarget* rt,IDWriteFactory* dw,D2D1_RECT_F b,const MediaSnapshot& m,ID2D1Bitmap* art) {
-    Canvas c(rt,dw,b);
-    if (!c.ink || c.w<6 || c.h<6) return;
-    UINT32 rgb=art? (m.artDominantRed<<16 | m.artDominantGreen<<8 | m.artDominantBlue):0x383838;
-    c.base(rgb,1,nullptr,false);
-    float s=std::min(c.h,c.w*.5f),x=c.x+c.w*.83f,y=c.y+c.h*.5f;
-    if (art) rt->DrawBitmap(art,RectF(c.x+c.w*.05f,y-s*.21f,c.x+c.w*.05f+s*.42f,y+s*.21f));
-    else c.label(L"♫",.16f,.5f,.25f,s*.23f,false,true);
-    c.label(m.title.empty()?L"Sin reproducción":m.title,.29f,.425f,.43f,s*.099f,true);
-    c.ink->SetOpacity(.8f);
-    c.label(m.artist,.29f,.57f,.43f,s*.085f,true);
-    c.ink->SetOpacity(1);
-    rt->FillEllipse(Ellipse(Point2F(x,y),s*.125f,s*.125f),c.ink.Get());
-    c.ink->SetColor(ColorF(rgb));
-    c.label(m.isPlaying?L"Ⅱ":L"▶",.83f,.5f,.21f,s*.11f,false,true);
-}
+
 } // namespace voidshell

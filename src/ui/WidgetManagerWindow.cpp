@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <span>
 #include <cwctype>
 #include <filesystem>
 #include <fstream>
@@ -199,6 +200,14 @@ constexpr SizePreset kCalendarSizePresets[] = {
     { 5, 4, L"5×4" },
     { 6, 4, L"6×4" }
 };
+
+std::span<const SizePreset> SizeOptions(const ClockConfig& cfg) {
+    if (cfg.kind == WidgetKind::Calendar) return kCalendarSizePresets;
+    if (cfg.kind == WidgetKind::Music) return kMusicSizePresets;
+    if (cfg.style == ClockStyle::SplitXL) return kClockXlSizePresets;
+    if (cfg.style == ClockStyle::Batteries) return std::span{kClockSizePresets}.last<2>();
+    return kClockSizePresets;
+}
 
 struct SnapOption {
     ClockSnapPreset preset;
@@ -1128,16 +1137,8 @@ void WidgetManagerWindow::ApplyDiscreteSliderAt(HitKind kind, float dipX) {
         }
         if (kind == HitKind::SizeSlider) {
             if (cfg.kind != WidgetKind::Image) {
-                const bool isMusic = (cfg.kind == WidgetKind::Music);
-                const bool isCalendar = (cfg.kind == WidgetKind::Calendar);
-                const bool isSplitXL = cfg.kind == WidgetKind::Clock && cfg.style == ClockStyle::SplitXL;
-                const int presetCount = isCalendar ? 3 : ((isMusic || isSplitXL) ? 5 : 4);
-                if (step < 0 || step >= presetCount) {
-                    return;
-                }
-                const SizePreset* presets = isCalendar
-                    ? kCalendarSizePresets
-                    : (isMusic ? kMusicSizePresets : (isSplitXL ? kClockXlSizePresets : kClockSizePresets));
+                const auto presets = SizeOptions(cfg);
+                if (step < 0 || step >= static_cast<int>(presets.size())) return;
                 if (cfg.gridCols == presets[step].cols && cfg.gridRows == presets[step].rows) {
                     return;
                 }
@@ -3221,10 +3222,8 @@ void WidgetManagerWindow::DrawEditWidgetPage(
         DrawTextStr(rt, L"1 × 1 casilla", valFmt.Get(), D2D1::RectF(left, y + 24.0f, left + halfW, y + 52.0f), textMain.Get());
         y += 68.0f;
     } else {
-        const int szCount = isCalendar ? 3 : ((isMusic || isSplitXL) ? 5 : 4);
-        const SizePreset* szPresets = isCalendar
-            ? kCalendarSizePresets
-            : (isMusic ? kMusicSizePresets : (isSplitXL ? kClockXlSizePresets : kClockSizePresets));
+        const auto szPresets = SizeOptions(selected);
+        const int szCount = static_cast<int>(szPresets.size());
         int activeIdx = 0;
         for (int i = 0; i < szCount; ++i) {
             if (szPresets[i].cols == selected.gridCols && szPresets[i].rows == selected.gridRows) {

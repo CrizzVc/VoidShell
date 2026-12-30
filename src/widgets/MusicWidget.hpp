@@ -102,7 +102,8 @@ private:
         kCtrlSeek = 4,
         kCtrlOutput = 5,
         kCtrlRepeat = 6,
-        kCtrlLike = 7
+        kCtrlLike = 7,
+        kCtrlSpotify = 8
     };
 
     int HitTestControl(POINT clientPt) const noexcept;
