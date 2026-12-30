@@ -65,10 +65,14 @@ std::wstring ConfigStore::GetConfigFilePath() {
 }
 
 bool ConfigStore::Load(std::vector<ClockConfig>& outWidgets, std::uint32_t& outNextId) {
+    return LoadFromFile(GetConfigFilePath(), outWidgets, outNextId);
+}
+
+bool ConfigStore::LoadFromFile(const std::wstring& path, std::vector<ClockConfig>& outWidgets, std::uint32_t& outNextId) {
     outWidgets.clear();
     outNextId = 1;
 
-    const std::filesystem::path filePath(GetConfigFilePath());
+    const std::filesystem::path filePath(path);
     if (!std::filesystem::exists(filePath)) {
         return false;
     }
@@ -229,7 +233,11 @@ bool ConfigStore::Load(std::vector<ClockConfig>& outWidgets, std::uint32_t& outN
 }
 
 bool ConfigStore::Save(const std::vector<ClockConfig>& widgets, std::uint32_t nextId) {
-    const std::filesystem::path filePath(GetConfigFilePath());
+    return SaveToFile(GetConfigFilePath(), widgets, nextId);
+}
+
+bool ConfigStore::SaveToFile(const std::wstring& path, const std::vector<ClockConfig>& widgets, std::uint32_t nextId) {
+    const std::filesystem::path filePath(path);
     std::error_code ec;
     std::filesystem::create_directories(filePath.parent_path(), ec);
 

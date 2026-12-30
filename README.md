@@ -34,6 +34,9 @@ Aplicación nativa para Windows (**C++20 + Direct2D/DirectWrite + Win32 API**) q
    - Resuelve y guarda el ejecutable destino, argumentos y directorio de trabajo; el widget abre ese destino al pulsarlo. Extrae el icono original con fallback al icono del ejecutable y también acepta iconos personalizados PNG, JPG y JPEG con ajuste **Cubrir**, **Contener** o **Estirar**; ofrece además una opción independiente para mostrarlos centrados y reducidos. El color de fondo es configurable y se persiste.
 8. **Persistencia (`src/core/ConfigStore.*`)**
    - Guarda la lista de widgets activos (incluso si está vacía), su estilo, color, opacidad, tamaño y posición en `%APPDATA%\VoidShell\widgets.ini`. Los `widgets.ini` anteriores siguen cargando sin cambios.
+9. **Diseños de escritorio**
+   - La pestaña **Desktops** permite guardar la configuración actual con sus imágenes, aplicar un diseño guardado, borrarlo e importar/exportar paquetes `.rar`. Los archivos propios se guardan en `%APPDATA%\VoidShell\desktops`.
+   - Para crear o extraer paquetes `.rar` se requiere WinRAR/RAR instalado y `Rar.exe` disponible en `PATH` o en la carpeta de instalación de WinRAR. Los paquetes llevan las imágenes usadas por widgets de imagen e iconos personalizados; los accesos directos siguen apuntando a las aplicaciones originales instaladas en el equipo.
 
 ## Compilación
 

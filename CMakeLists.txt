@@ -9,6 +9,7 @@ add_executable(VoidShell WIN32
     src/main.cpp
     src/app/VoidShellApp.cpp
     src/core/ConfigStore.cpp
+    src/core/DesktopStore.cpp
     src/core/DesktopHost.cpp
     src/core/IconGridManager.cpp
     src/core/MediaMonitor.cpp
