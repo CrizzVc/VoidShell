@@ -306,7 +306,7 @@ struct SolidLayout {
 };
 
 void DrawSolidPlayer(ID2D1RenderTarget* rt,IDWriteFactory* dw,D2D1_RECT_F b,
-                     const MediaSnapshot& m,ID2D1Bitmap* art,bool hoverPlay,bool hoverSpotify,bool showBorder) {
+                     const MediaSnapshot& m,ID2D1Bitmap* art,bool hoverPlay,bool hoverSpotify,const ClockConfig& config) {
     using namespace D2D1;
     using Microsoft::WRL::ComPtr;
     SolidLayout l(b);
@@ -320,9 +320,11 @@ void DrawSolidPlayer(ID2D1RenderTarget* rt,IDWriteFactory* dw,D2D1_RECT_F b,
     if (FAILED(rt->CreateSolidColorBrush(ColorF(rgb),&bg)) ||
         FAILED(rt->CreateSolidColorBrush(ColorF(light?ColorF::Black:ColorF::White),&ink))) return;
     auto card=RoundedRect(l.card,s*.14f,s*.14f);
+    bg->SetOpacity(config.showBackground ? config.opacity : 0.f);
     rt->FillRoundedRectangle(card,bg.Get());
+    bg->SetOpacity(1);
     rt->PushAxisAlignedClip(RectF(x,l.split,l.card.right,l.card.bottom),D2D1_ANTIALIAS_MODE_ALIASED);
-    ink->SetOpacity(hoverSpotify?.17f:.085f);
+    ink->SetOpacity(config.showBackground ? (hoverSpotify?.17f:.085f) : 0.f);
     rt->FillRoundedRectangle(card,ink.Get());
     rt->PopAxisAlignedClip();
     ink->SetOpacity(1);
@@ -332,7 +334,7 @@ void DrawSolidPlayer(ID2D1RenderTarget* rt,IDWriteFactory* dw,D2D1_RECT_F b,
         if (fmt && right>left) rt->DrawText(str.data(),UINT32(str.size()),fmt.Get(),
             RectF(left,cy-size*.8f,right,cy+size*.8f),ink.Get(),D2D1_DRAW_TEXT_OPTIONS_CLIP);
     };
-    if (showBorder) {
+    if (config.showBorder) {
         ink->SetOpacity(.22f);
         rt->DrawRoundedRectangle(card,ink.Get(),1.f);
         ink->SetOpacity(1);
@@ -627,7 +629,7 @@ void MusicWidget::DrawMusicCard(
 
     const auto layoutStyle = PlayerLayoutStyle(config);
     if (layoutStyle == MusicStyle::Solid) {
-        DrawSolidPlayer(rt, dwriteFactory, bounds, media, artBitmap, hoverControl==kCtrlPlayPause, hoverControl==kCtrlSpotify, config.showBorder);
+        DrawSolidPlayer(rt, dwriteFactory, bounds, media, artBitmap, hoverControl==kCtrlPlayPause, hoverControl==kCtrlSpotify, config);
         return;
     }
     const MusicLayout l = ComputeLayout(bounds, layoutStyle, config.gridCols, config.gridRows);
@@ -665,7 +667,7 @@ void MusicWidget::DrawMusicCard(
 
     const D2D1_ROUNDED_RECT cardRR = D2D1::RoundedRect(l.card, radius, radius);
     const bool solidBackdrop = config.musicStyle == MusicStyle::Solid;
-    const bool useBlurredBackdrop = config.blurArtBackground && blurredArtBitmap && !solidBackdrop;
+    const bool useBlurredBackdrop = config.showBackground && config.blurArtBackground && blurredArtBitmap && !solidBackdrop;
 
     const bool lightStyle = (layoutStyle == MusicStyle::SplitLight);
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> borderBrush, highlightBrush, warnBrush;
@@ -747,14 +749,14 @@ void MusicWidget::DrawMusicCard(
             pushedClip = true;
         }
 
-        if (flatBrush) {
+        if (config.showBackground && flatBrush) {
             rt->FillRoundedRectangle(cardRR, flatBrush.Get());
         } else if (useBlurredBackdrop) {
             DrawBitmapAspectFill(rt, blurredArtBitmap, l.card);
         }
 
         // In 3x2 the inset artwork and captions share the full panel.
-        if (!flatBrush) {
+        if (config.showBackground && !flatBrush) {
             rt->FillRectangle(splitLight32 ? l.card : l.rightPanel, panelBrush.Get());
         }
 
@@ -999,10 +1001,10 @@ void MusicWidget::DrawMusicCard(
                     rt->FillRectangle(l.card, bgBrush.Get());
                     rt->PopLayer();
                 } else {
-                    rt->FillRoundedRectangle(cardRR, bgBrush.Get());
+                    if (config.showBackground) rt->FillRoundedRectangle(cardRR, bgBrush.Get());
                 }
             } else {
-                rt->FillRoundedRectangle(cardRR, bgBrush.Get());
+                if (config.showBackground) rt->FillRoundedRectangle(cardRR, bgBrush.Get());
             }
             if (config.showBorder) rt->DrawRoundedRectangle(cardRR, borderBrush.Get(), dragging ? 1.5f : 1.0f);
 
@@ -1158,10 +1160,10 @@ void MusicWidget::DrawMusicCard(
                 rt->FillRectangle(l.card, bgBrush.Get());
                 rt->PopLayer();
             } else {
-                rt->FillRoundedRectangle(cardRR, bgBrush.Get());
+                if (config.showBackground) rt->FillRoundedRectangle(cardRR, bgBrush.Get());
             }
         } else {
-            rt->FillRoundedRectangle(cardRR, bgBrush.Get());
+            if (config.showBackground) rt->FillRoundedRectangle(cardRR, bgBrush.Get());
         }
         if (config.showBorder) rt->DrawRoundedRectangle(cardRR, borderBrush.Get(), dragging ? 1.5f : 1.0f);
 
@@ -1259,10 +1261,10 @@ void MusicWidget::DrawMusicCard(
             rt->FillRectangle(l.card, bgBrush.Get());
             rt->PopLayer();
         } else {
-            rt->FillRoundedRectangle(cardRR, bgBrush.Get());
+            if (config.showBackground) rt->FillRoundedRectangle(cardRR, bgBrush.Get());
         }
     } else {
-        rt->FillRoundedRectangle(cardRR, bgBrush.Get());
+        if (config.showBackground) rt->FillRoundedRectangle(cardRR, bgBrush.Get());
     }
     if (config.showBorder) rt->DrawRoundedRectangle(cardRR, borderBrush.Get(), dragging ? 1.5f : 1.0f);
 
