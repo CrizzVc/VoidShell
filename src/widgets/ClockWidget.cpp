@@ -243,7 +243,7 @@ void ClockWidget::DrawClockCard(
 
     const D2D1_COLOR_F accentColor = RgbToColorF(config.accentRgb, 0.94f);
     const D2D1_COLOR_F borderColor = isSplitXL
-        ? RgbToColorF(config.clockBorderRgb, hovered || dragging ? 0.96f : 0.82f)
+        ? RgbToColorF(config.accentRgb, 0.96f)
         : (dragging
         ? RgbToColorF(config.accentRgb, 0.80f)
         : (config.style == ClockStyle::Neon

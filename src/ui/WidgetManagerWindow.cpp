@@ -5,6 +5,8 @@
 #include <commdlg.h>
 #include <windowsx.h>
 
+#include "ui/ColorPickerDialog.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -699,20 +701,10 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
     case HitKind::PickClockBorder: {
         auto [ok, cfg] = findSelected();
         if (ok && cfg.kind == WidgetKind::Clock && callbacks_.onUpdateWidget) {
-            static COLORREF customColors[16]{};
             std::uint32_t& color = hit->kind == HitKind::PickClockBackground
                 ? cfg.clockBackgroundRgb
                 : cfg.clockBorderRgb;
-            CHOOSECOLORW dialog{};
-            dialog.lStructSize = sizeof(dialog);
-            dialog.hwndOwner = hwnd_;
-            dialog.rgbResult = RGB((color >> 16) & 0xFFu, (color >> 8) & 0xFFu, color & 0xFFu);
-            dialog.lpCustColors = customColors;
-            dialog.Flags = CC_FULLOPEN | CC_RGBINIT;
-            if (::ChooseColorW(&dialog)) {
-                color = (static_cast<std::uint32_t>(GetRValue(dialog.rgbResult)) << 16)
-                    | (static_cast<std::uint32_t>(GetGValue(dialog.rgbResult)) << 8)
-                    | static_cast<std::uint32_t>(GetBValue(dialog.rgbResult));
+            if (ShowColorPickerDialog(hwnd_, color)) {
                 callbacks_.onUpdateWidget(cfg, false);
             }
             Render();
@@ -820,21 +812,7 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
     case HitKind::PickAccentColor: {
         auto [ok, cfg] = findSelected();
         if (ok && cfg.kind == WidgetKind::Clock && callbacks_.onUpdateWidget) {
-            static COLORREF customColors[16]{};
-            CHOOSECOLORW dialog{};
-            dialog.lStructSize = sizeof(dialog);
-            dialog.hwndOwner = hwnd_;
-            dialog.rgbResult = RGB(
-                (cfg.accentRgb >> 16) & 0xFFu,
-                (cfg.accentRgb >> 8) & 0xFFu,
-                cfg.accentRgb & 0xFFu
-            );
-            dialog.lpCustColors = customColors;
-            dialog.Flags = CC_FULLOPEN | CC_RGBINIT;
-            if (::ChooseColorW(&dialog)) {
-                cfg.accentRgb = (static_cast<std::uint32_t>(GetRValue(dialog.rgbResult)) << 16)
-                    | (static_cast<std::uint32_t>(GetGValue(dialog.rgbResult)) << 8)
-                    | static_cast<std::uint32_t>(GetBValue(dialog.rgbResult));
+            if (ShowColorPickerDialog(hwnd_, cfg.accentRgb)) {
                 callbacks_.onUpdateWidget(cfg, false);
             }
             Render();
@@ -844,21 +822,7 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
     case HitKind::PickCalendarBackground: {
         auto [ok, cfg] = findSelected();
         if (ok && cfg.kind == WidgetKind::Calendar && callbacks_.onUpdateWidget) {
-            static COLORREF customColors[16]{};
-            CHOOSECOLORW dialog{};
-            dialog.lStructSize = sizeof(dialog);
-            dialog.hwndOwner = hwnd_;
-            dialog.rgbResult = RGB(
-                (cfg.backgroundRgb >> 16) & 0xFFu,
-                (cfg.backgroundRgb >> 8) & 0xFFu,
-                cfg.backgroundRgb & 0xFFu
-            );
-            dialog.lpCustColors = customColors;
-            dialog.Flags = CC_FULLOPEN | CC_RGBINIT;
-            if (::ChooseColorW(&dialog)) {
-                cfg.backgroundRgb = (static_cast<std::uint32_t>(GetRValue(dialog.rgbResult)) << 16)
-                    | (static_cast<std::uint32_t>(GetGValue(dialog.rgbResult)) << 8)
-                    | static_cast<std::uint32_t>(GetBValue(dialog.rgbResult));
+            if (ShowColorPickerDialog(hwnd_, cfg.backgroundRgb)) {
                 callbacks_.onUpdateWidget(cfg, false);
             }
             Render();
@@ -868,21 +832,7 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
     case HitKind::PickCalendarFont: {
         auto [ok, cfg] = findSelected();
         if (ok && cfg.kind == WidgetKind::Calendar && callbacks_.onUpdateWidget) {
-            static COLORREF customColors[16]{};
-            CHOOSECOLORW dialog{};
-            dialog.lStructSize = sizeof(dialog);
-            dialog.hwndOwner = hwnd_;
-            dialog.rgbResult = RGB(
-                (cfg.calendarFontRgb >> 16) & 0xFFu,
-                (cfg.calendarFontRgb >> 8) & 0xFFu,
-                cfg.calendarFontRgb & 0xFFu
-            );
-            dialog.lpCustColors = customColors;
-            dialog.Flags = CC_FULLOPEN | CC_RGBINIT;
-            if (::ChooseColorW(&dialog)) {
-                cfg.calendarFontRgb = (static_cast<std::uint32_t>(GetRValue(dialog.rgbResult)) << 16)
-                    | (static_cast<std::uint32_t>(GetGValue(dialog.rgbResult)) << 8)
-                    | static_cast<std::uint32_t>(GetBValue(dialog.rgbResult));
+            if (ShowColorPickerDialog(hwnd_, cfg.calendarFontRgb)) {
                 callbacks_.onUpdateWidget(cfg, false);
             }
             Render();
@@ -1935,19 +1885,17 @@ void WidgetManagerWindow::DrawEditWidgetPage(
         const HitKind kinds[] = {
             HitKind::PickAccentColor,
             HitKind::PickClockFont,
-            HitKind::PickClockBackground,
-            HitKind::PickClockBorder
+            HitKind::PickClockBackground
         };
-        const wchar_t* labels[] = { L"Texto", L"Letra/tam.", L"Fondo", L"Borde" };
+        const wchar_t* labels[] = { L"Texto/borde", L"Letra/tam.", L"Fondo" };
         const std::uint32_t colors[] = {
             selected.accentRgb,
             0,
-            selected.clockBackgroundRgb,
-            selected.clockBorderRgb
+            selected.clockBackgroundRgb
         };
         constexpr float buttonGap = 5.0f;
-        const float buttonW = (halfW - buttonGap * 3.0f) / 4.0f;
-        for (int i = 0; i < 4; ++i) {
+        const float buttonW = (halfW - buttonGap * 2.0f) / 3.0f;
+        for (int i = 0; i < 3; ++i) {
             const float x = left + i * (buttonW + buttonGap);
             const D2D1_RECT_F r = D2D1::RectF(x, y + 25.0f, x + buttonW, y + 56.0f);
             const bool hovered = hoveredKind_ == kinds[i];

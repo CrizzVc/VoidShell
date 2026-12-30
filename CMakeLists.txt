@@ -14,6 +14,7 @@ add_executable(VoidShell WIN32
     src/core/MediaMonitor.cpp
     src/core/WinEventWatcher.cpp
     src/ui/LayeredWidget.cpp
+    src/ui/ColorPickerDialog.cpp
     src/ui/TrayIcon.cpp
     src/ui/WidgetManagerWindow.cpp
     src/widgets/AppWidget.cpp
