@@ -70,11 +70,20 @@ constexpr SizePreset kClockSizePresets[] = {
     { 4, 2, L"4×2" }
 };
 
+constexpr SizePreset kClockXlSizePresets[] = {
+    { 3, 1, L"3×1" },
+    { 2, 2, L"2×2" },
+    { 3, 2, L"3×2" },
+    { 4, 2, L"4×2" },
+    { 6, 2, L"6×2" }
+};
+
 constexpr SizePreset kMusicSizePresets[] = {
     { 5, 1, L"5×1" },
     { 3, 2, L"3×2" },
     { 4, 2, L"4×2" },
-    { 5, 2, L"5×2" }
+    { 5, 2, L"5×2" },
+    { 6, 2, L"6×2" }
 };
 
 constexpr SizePreset kCalendarSizePresets[] = {
@@ -408,13 +417,14 @@ void WidgetManagerWindow::ApplyDiscreteSliderAt(HitKind kind, float dipX) {
             if (cfg.kind != WidgetKind::Image) {
                 const bool isMusic = (cfg.kind == WidgetKind::Music);
                 const bool isCalendar = (cfg.kind == WidgetKind::Calendar);
-                const int presetCount = isCalendar ? 3 : 4;
+                const bool isSplitXL = cfg.kind == WidgetKind::Clock && cfg.style == ClockStyle::SplitXL;
+                const int presetCount = isCalendar ? 3 : ((isMusic || isSplitXL) ? 5 : 4);
                 if (step < 0 || step >= presetCount) {
                     return;
                 }
                 const SizePreset* presets = isCalendar
                     ? kCalendarSizePresets
-                    : (isMusic ? kMusicSizePresets : kClockSizePresets);
+                    : (isMusic ? kMusicSizePresets : (isSplitXL ? kClockXlSizePresets : kClockSizePresets));
                 if (cfg.gridCols == presets[step].cols && cfg.gridRows == presets[step].rows) {
                     return;
                 }
@@ -2067,10 +2077,10 @@ void WidgetManagerWindow::DrawEditWidgetPage(
         DrawTextStr(rt, L"1 × 1 casilla", valFmt.Get(), D2D1::RectF(left, y + 24.0f, left + halfW, y + 52.0f), textMain.Get());
         y += 68.0f;
     } else {
-        const int szCount = isCalendar ? 3 : 4;
+        const int szCount = isCalendar ? 3 : ((isMusic || isSplitXL) ? 5 : 4);
         const SizePreset* szPresets = isCalendar
             ? kCalendarSizePresets
-            : (isMusic ? kMusicSizePresets : kClockSizePresets);
+            : (isMusic ? kMusicSizePresets : (isSplitXL ? kClockXlSizePresets : kClockSizePresets));
         int activeIdx = 0;
         for (int i = 0; i < szCount; ++i) {
             if (szPresets[i].cols == selected.gridCols && szPresets[i].rows == selected.gridRows) {

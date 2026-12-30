@@ -27,6 +27,9 @@ struct MediaSnapshot {
     std::uint64_t artVersion = 0;
     int artWidth = 0;
     int artHeight = 0;
+    std::uint8_t artDominantRed = 0;
+    std::uint8_t artDominantGreen = 0;
+    std::uint8_t artDominantBlue = 0;
     std::vector<std::uint8_t> artBgra; // Premultiplied BGRA (width * height * 4)
 
     int blurredWidth = 0;
