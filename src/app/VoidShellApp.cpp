@@ -46,6 +46,7 @@ VoidShellApp::~VoidShellApp() {
         w.StopAndDestroy();
     }
     widgets_.clear();
+    picker_.reset();
     if (manager_) {
         manager_->Destroy();
         manager_.reset();
@@ -175,8 +176,10 @@ bool VoidShellApp::Initialize(bool picking) {
         d.configPath = ConfigStore::GetConfigFilePath();
         return d;
     };
-    cbs.onHide = [this]() { pickerPending_ = false; };
     cbs.mediaMonitor = &mediaMonitor_;
+    auto quick = cbs;
+    quick.onHide = [this]() { pickerPending_ = false; };
+    picker_ = std::make_unique<WidgetManagerWindow>(d2dFactory_.Get(), dwriteFactory_.Get(), std::move(quick));
 
     manager_ = std::make_unique<WidgetManagerWindow>(d2dFactory_.Get(), dwriteFactory_.Get(), std::move(cbs));
     manager_->Create(hInstance_);
@@ -528,52 +531,7 @@ std::uint32_t VoidShellApp::AddNewWidget(WidgetKind kind, ClockStyle initialStyl
         );
     }
 
-    ClockConfig cfg{};
-    cfg.id = nextWidgetId_++;
-    cfg.kind = kind;
-    wchar_t nameBuf[64]{};
-    if (kind == WidgetKind::Music) {
-        std::swprintf(nameBuf, 64, L"Música %u", cfg.id);
-        cfg.musicStyle = initialMusicStyle;
-        cfg.opacity = 0.92f;
-        cfg.gridCols = 4;
-        cfg.gridRows = 2;
-    } else if (kind == WidgetKind::Calendar) {
-        std::swprintf(nameBuf, 64, L"Calendario %u", cfg.id);
-        cfg.backgroundRgb = 0x263967;
-        cfg.opacity = 0.90f;
-        cfg.gridCols = 5;
-        cfg.gridRows = 4;
-    } else {
-        std::swprintf(nameBuf, 64, L"Reloj %u", cfg.id);
-        cfg.style = initialStyle;
-        cfg.accentRgb = kAccentPalette[static_cast<int>(initialStyle) % kAccentPaletteCount].rgb;
-        cfg.opacity = 0.72f;
-        if (initialStyle >= ClockStyle::Dial) {
-            std::swprintf(nameBuf, 64, L"%s %u", ClockStyleName(initialStyle), cfg.id);
-            cfg.accentRgb = 0x383838;
-            cfg.opacity = 0.96f;
-            cfg.showBorder = false;
-            cfg.gridCols = initialStyle == ClockStyle::Dial ? 2 : 4;
-            if (initialStyle == ClockStyle::Batteries) {
-                cfg.gridCols = 3;
-                cfg.indicators = kSystemIndicators;
-            }
-            cfg.gridRows = 2;
-            if (initialStyle == ClockStyle::Volume) {
-                cfg.gridCols = 1;
-                cfg.accentRgb = 0x202023;
-            }
-        } else if (initialStyle == ClockStyle::SplitXL) {
-            cfg.gridCols = 3;
-            cfg.gridRows = 1;
-            cfg.showSeconds = false;
-        } else {
-            cfg.gridCols = 2;
-            cfg.gridRows = 2;
-        }
-    }
-    cfg.name = nameBuf;
+    auto cfg = NewPanelConfig(nextWidgetId_++, kind, initialStyle, initialMusicStyle);
     cfg.hasSavedPosition = true;
 
     const auto existingRects = CollectProtectedRects();
@@ -914,11 +872,16 @@ CellCoord VoidShellApp::PreferredCell(const ClockConfig& cfg) {
 void VoidShellApp::OpenPicker(POINT anchor) {
     pickerAnchor_ = anchor;
     pickerPending_ = true;
-    if (manager_) manager_->ShowPicker();
+    if (picker_ && (picker_->hwnd() || picker_->Create(hInstance_, true))) {
+        picker_->ShowPicker(anchor);
+    } else {
+        OpenManager();
+    }
 }
 
 void VoidShellApp::OpenManager(std::uint32_t selectId) {
     pickerPending_ = false;
+    if (picker_ && picker_->IsVisible()) picker_->Hide();
     if (manager_) {
         manager_->Show(selectId);
     }

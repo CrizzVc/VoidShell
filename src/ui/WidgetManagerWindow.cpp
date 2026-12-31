@@ -35,7 +35,7 @@ constexpr DWORD kDwmUseImmersiveDarkMode = 20;
 constexpr DWORD kDwmSystemBackdropType = 38;
 constexpr DWORD kDwmSbtTransientWindow = 3; // Acrylic frosted glass
 
-void EnableWindowFrostedGlass(HWND hwnd) {
+void EnableWindowFrostedGlass(HWND hwnd, bool quick) {
     if (hwnd == nullptr) {
         return;
     }
@@ -46,11 +46,11 @@ void EnableWindowFrostedGlass(HWND hwnd) {
     ::DwmSetWindowAttribute(hwnd, kDwmUseImmersiveDarkMode, &darkMode, sizeof(darkMode));
 
     const DWORD backdrop = kDwmSbtTransientWindow;
-    if (SUCCEEDED(::DwmSetWindowAttribute(hwnd, kDwmSystemBackdropType, &backdrop, sizeof(backdrop)))) {
+    if (!quick && SUCCEEDED(::DwmSetWindowAttribute(hwnd, kDwmSystemBackdropType, &backdrop, sizeof(backdrop)))) {
         return;
     }
 
-    // Fallback for Windows 10 via SetWindowCompositionAttribute
+    // Prefer live blur without the additional acrylic tint on the fullscreen picker.
     struct AccentPolicy {
         int accentState;
         int accentFlags;
@@ -69,9 +69,10 @@ void EnableWindowFrostedGlass(HWND hwnd) {
         if (fn != nullptr) {
             AccentPolicy policy{ 3 /*ACCENT_ENABLE_BLURBEHIND*/, 0, 0, 0 };
             WindowCompositionAttribData data{ 19 /*WCA_ACCENT_POLICY*/, &policy, sizeof(policy) };
-            fn(hwnd, &data);
+            if (fn(hwnd, &data)) return;
         }
     }
+    if (quick) ::DwmSetWindowAttribute(hwnd,kDwmSystemBackdropType,&backdrop,sizeof(backdrop));
 }
 
 std::string WideToUtf8(const std::wstring& s) {
@@ -587,14 +588,15 @@ WidgetManagerWindow::~WidgetManagerWindow() {
     Destroy();
 }
 
-bool WidgetManagerWindow::Create(HINSTANCE hInstance) {
+bool WidgetManagerWindow::Create(HINSTANCE hInstance, bool picker) {
+    quick_ = picker;
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.style = CS_HREDRAW | CS_VREDRAW;
     wc.lpfnWndProc = &WidgetManagerWindow::StaticWndProc;
     wc.hInstance = hInstance;
     wc.hCursor = ::LoadCursorW(nullptr, IDC_ARROW);
-    wc.lpszClassName = L"VoidShell_ManagerWindow";
+    wc.lpszClassName = quick_ ? L"VoidShell_QuickPicker" : L"VoidShell_ManagerWindow";
 
     if (!::RegisterClassExW(&wc) && ::GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
         return false;
@@ -604,7 +606,7 @@ bool WidgetManagerWindow::Create(HINSTANCE hInstance) {
     const float scale = static_cast<float>(dpi) / 96.0f;
 
     RECT wr{ 0, 0, static_cast<LONG>(kLogicalWidth * scale), static_cast<LONG>(kLogicalHeight * scale) };
-    constexpr DWORD kStyle = WS_OVERLAPPEDWINDOW;
+    const DWORD kStyle = quick_ ? WS_POPUP : WS_OVERLAPPEDWINDOW;
     ::AdjustWindowRectExForDpi(&wr, kStyle, FALSE, 0, dpi);
 
     RECT work{};
@@ -615,9 +617,9 @@ bool WidgetManagerWindow::Create(HINSTANCE hInstance) {
     const int posY = work.top + (work.bottom-work.top-winH)/2;
 
     hwnd_ = ::CreateWindowExW(
-        0,
+        quick_ ? WS_EX_TOOLWINDOW : 0,
         wc.lpszClassName,
-        L"VoidShell",
+        quick_ ? L"Nuevo widget" : L"VoidShell",
         kStyle,
         posX, posY, winW, winH,
         nullptr, nullptr, hInstance, this
@@ -627,7 +629,7 @@ bool WidgetManagerWindow::Create(HINSTANCE hInstance) {
         return false;
     }
 
-    EnableWindowFrostedGlass(hwnd_);
+    EnableWindowFrostedGlass(hwnd_,quick_);
     return true;
 }
 
@@ -636,6 +638,7 @@ void WidgetManagerWindow::Destroy() noexcept {
     if (hwnd_ != nullptr) {
         ::KillTimer(hwnd_, kPreviewTimerId);
         ::KillTimer(hwnd_, kSlideTimerId);
+        ::KillTimer(hwnd_, kPickerAnimationTimer);
         ::DestroyWindow(hwnd_);
         hwnd_ = nullptr;
     }
@@ -660,6 +663,161 @@ void WidgetManagerWindow::SetPage(Page page) {
             }
         }
     }
+}
+
+namespace {
+struct PickerEntry {
+    const wchar_t* label;
+    const wchar_t* icon;
+    WidgetKind kind;
+    ClockStyle style = ClockStyle::Minimal;
+};
+constexpr PickerEntry kPicker[] = {
+    {L"Reloj", L"\uE823", WidgetKind::Clock},
+    {L"Música", L"\uE8D6", WidgetKind::Music},
+    {L"Clima", L"\uE706", WidgetKind::Clock, ClockStyle::Weather},
+    {L"Sistema", L"\uE9D9", WidgetKind::Clock, ClockStyle::Batteries},
+    {L"Volumen", L"\uE767", WidgetKind::Clock, ClockStyle::Volume},
+    {L"Calendario", L"\uE787", WidgetKind::Calendar},
+    {L"Imagen", L"\uEB9F", WidgetKind::Image},
+    {L"Acceso directo", L"\uE8A7", WidgetKind::App}
+};
+constexpr int kPickerCount = static_cast<int>(std::size(kPicker));
+
+ClockConfig PickerConfig(int row, const int (&variant)[2]) {
+    const auto& entry = kPicker[row];
+    if (entry.kind == WidgetKind::App || entry.kind == WidgetKind::Image) {
+        ClockConfig cfg{};
+        cfg.kind = entry.kind;
+        cfg.gridRows = cfg.gridCols = entry.kind == WidgetKind::App ? 1 : 2;
+        return cfg;
+    }
+    return NewPanelConfig(0,entry.kind,row==0 ? static_cast<ClockStyle>(variant[0]) : entry.style,
+        row==1 ? static_cast<MusicStyle>(variant[1]) : MusicStyle::ClassicDark);
+}
+}
+
+void WidgetManagerWindow::ShowPicker(POINT anchor) {
+    MONITORINFO monitor{sizeof(monitor)};
+    if (!GetMonitorInfoW(MonitorFromPoint(anchor,MONITOR_DEFAULTTONEAREST),&monitor)) return;
+    auto r=monitor.rcMonitor;
+    focusRow_=0;
+    hoveredKind_=HitKind::None;
+    KillTimer(hwnd_,kPickerAnimationTimer);
+    pickerStarted_=0;
+    BOOL animations=TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&animations,0);
+    SetWindowPos(hwnd_,HWND_TOP,r.left,r.top,r.right-r.left,r.bottom-r.top,SWP_NOACTIVATE);
+    if (animations && SetTimer(hwnd_,kPickerAnimationTimer,16,nullptr))
+        pickerStarted_=GetTickCount64();
+    ShowWindow(hwnd_,SW_SHOW);
+    SetForegroundWindow(hwnd_);
+    SetFocus(hwnd_);
+    SetTimer(hwnd_,kPreviewTimerId,1000,nullptr);
+    Render();
+}
+
+void WidgetManagerWindow::FocusRow(int index) {
+    focusRow_=(index+kPickerCount)%kPickerCount;
+    Render();
+}
+
+void WidgetManagerWindow::CycleVariant(int delta) {
+    if (focusRow_>1) return;
+    const int count=focusRow_==0 ? 6 : 4;
+    int& value=variant_[focusRow_];
+    value=(value+delta+count)%count;
+    Render();
+}
+
+void WidgetManagerWindow::PickWidget() {
+    if (pickingFile_) return;
+    const auto cfg=PickerConfig(focusRow_,variant_);
+    std::uint32_t id=0;
+    if (cfg.kind==WidgetKind::Image || cfg.kind==WidgetKind::App) {
+        pickingFile_=true;
+        std::wstring path;
+        bool image=cfg.kind==WidgetKind::Image;
+        bool ok=image ? ImageWidget::PickImagePath(hwnd_,path) : AppWidget::PickShortcutPath(hwnd_,path);
+        pickingFile_=false;
+        if (!ok) return;
+        id=image ? callbacks_.onAddImageWidget(path) : callbacks_.onAddAppWidget(path);
+    } else {
+        id=callbacks_.onAddWidget(cfg.kind,cfg.style,cfg.musicStyle);
+    }
+    if (id) Hide();
+}
+
+void WidgetManagerWindow::DrawPicker(float w,float h,const ClockTimeSnapshot& time,const MediaSnapshot& media) {
+    using namespace D2D1;
+    auto rt=rt_.Get();
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> ink;
+    if (FAILED(rt->CreateSolidColorBrush(ColorF(kText),&ink))) return;
+    auto color=[&](UINT32 rgb,float alpha=1.f) {
+        ink->SetColor(ColorF(rgb,alpha));
+        return ink.Get();
+    };
+    auto title=MakeTextFmt(dwriteFactory_,L"Segoe UI Variable Display",DWRITE_FONT_WEIGHT_BOLD,24);
+    auto label=MakeTextFmt(dwriteFactory_,L"Segoe UI",DWRITE_FONT_WEIGHT_SEMI_BOLD,16);
+    auto hint=MakeTextFmt(dwriteFactory_,L"Segoe UI",DWRITE_FONT_WEIGHT_NORMAL,13);
+    auto icon=MakeTextFmt(dwriteFactory_,L"Segoe MDL2 Assets",DWRITE_FONT_WEIGHT_NORMAL,18,DWRITE_TEXT_ALIGNMENT_CENTER);
+    auto keyHint=MakeTextFmt(dwriteFactory_,L"Segoe UI",DWRITE_FONT_WEIGHT_SEMI_BOLD,13,DWRITE_TEXT_ALIGNMENT_CENTER);
+    const float x=w*.5f-399,y=h*.5f-240,list=x+424,right=x+798;
+    pickerBounds_=RectF(x-18,y-20,right+18,y+524);
+    DrawTextStr(rt,L"Nuevo widget",title.Get(),RectF(list+4,y,right-50,y+44),color(kText));
+    auto close=RectF(right-40,y+2,right,y+42);
+    DrawTextStr(rt,L"\uE711",icon.Get(),close,color(hoveredKind_==HitKind::PickerClose?kText:kMuted));
+    hitRegions_.push_back({close,HitKind::PickerClose,0,0});
+    for (int i=0;i<kPickerCount;++i) {
+        float top=y+58+i*53.f;
+        bool active=i==focusRow_;
+        auto rect=RectF(list,top,right,top+48);
+        if(active) rt->FillRoundedRectangle(RoundedRect(rect,7,7),color(0xFCFCFE));
+        auto fg=active?0x16171Du:0xC1C3CBu;
+        DrawTextStr(rt,kPicker[i].icon,icon.Get(),RectF(list+9,top,list+53,top+48),color(fg));
+        DrawTextStr(rt,kPicker[i].label,label.Get(),RectF(list+60,top,right-42,top+48),color(fg));
+        if(active) DrawTextStr(rt,L"\uE710",icon.Get(),RectF(right-50,top,right-6,top+48),color(fg));
+        hitRegions_.push_back({rect,HitKind::PickerRow,0,i});
+    }
+    const auto cfg=PickerConfig(focusRow_,variant_);
+    auto cells=callbacks_.getCellSize ? callbacks_.getCellSize() : SIZE{76,98};
+    float rw=float(std::max<LONG>(cells.cx,48)*cfg.gridCols);
+    float rh=float(std::max<LONG>(cells.cy,48)*cfg.gridRows);
+    float scale=std::min(344.f/rw,256.f/rh);
+    float cx=x+172,cy=y+208;
+    auto b=RectF(cx-rw*scale/2,cy-rh*scale/2,cx+rw*scale/2,cy+rh*scale/2);
+    if(cfg.kind==WidgetKind::Music)
+        MusicWidget::DrawMusicCard(rt,dwriteFactory_,b,cfg,media,previewArtBitmap_.Get(),previewBlurredBitmap_.Get(),0,false,false,false,0);
+    else if(cfg.kind==WidgetKind::Calendar)
+        CalendarWidget::DrawCalendarCard(rt,dwriteFactory_,b,cfg,false,false,false);
+    else if(cfg.kind==WidgetKind::Clock)
+        ClockWidget::DrawClockCard(rt,dwriteFactory_,b,cfg,time,false,false,false);
+    else {
+        auto box=RectF(cx-91,cy-91,cx+91,cy+91);
+        rt->FillRoundedRectangle(RoundedRect(box,32,32),color(0x383A46,.85f));
+        auto glyph=MakeTextFmt(dwriteFactory_,L"Segoe MDL2 Assets",DWRITE_FONT_WEIGHT_NORMAL,78,DWRITE_TEXT_ALIGNMENT_CENTER);
+        DrawTextStr(rt,kPicker[focusRow_].icon,glyph.Get(),box,color(kText));
+    }
+    float top=y+353;
+    DrawTextStr(rt,kPicker[focusRow_].label,title.Get(),RectF(x,top,x+290,top+36),color(kText));
+    std::wstring detail=std::to_wstring(cfg.gridCols)+L" × "+std::to_wstring(cfg.gridRows);
+    if(focusRow_<=1) {
+        detail+=L"   ·   ";
+        detail+=focusRow_==0 ? ClockStyleName(cfg.style) : MusicStyleName(cfg.musicStyle);
+        for(int d:{-1,1}) {
+            float ax=x+(d<0?261:305);
+            auto rect=RectF(ax,top+10,ax+38,top+48);
+            bool hot=hoveredKind_==HitKind::PickerStyle && hoveredValue_==d;
+            rt->FillRoundedRectangle(RoundedRect(rect,9,9),color(kText,hot?.25f:.10f));
+            DrawTextStr(rt,d<0?L"\uE76B":L"\uE76C",icon.Get(),rect,color(kText));
+            hitRegions_.push_back({rect,HitKind::PickerStyle,0,d});
+        }
+    }
+    if(cfg.kind==WidgetKind::Image) detail+=L"   ·   Elegir imagen…";
+    if(cfg.kind==WidgetKind::App) detail+=L"   ·   Elegir acceso directo…";
+    DrawTextStr(rt,detail,hint.Get(),RectF(x,top+37,x+260,top+63),color(0x88E3BC));
+    DrawTextStr(rt,L"↑ ↓  Seleccionar      Enter  Añadir      Esc  Salir",keyHint.Get(),
+        RectF(list,y+491,right,y+519),color(kMuted));
 }
 
 void WidgetManagerWindow::Show(std::uint32_t selectWidgetId) {
@@ -688,6 +846,7 @@ void WidgetManagerWindow::Hide() const noexcept {
     if (hwnd_ != nullptr) {
         ::KillTimer(hwnd_, kPreviewTimerId);
         ::KillTimer(hwnd_, kSlideTimerId);
+        ::KillTimer(hwnd_, kPickerAnimationTimer);
         ::ShowWindow(hwnd_, SW_HIDE);
     }
 }
@@ -753,6 +912,7 @@ void WidgetManagerWindow::ReleaseRenderTarget() noexcept {
     previewArtVersion_ = 0;
     previewImageCache_.clear();
     previewAppIconCache_.clear();
+    pickerLayer_.Reset();
     rt_.Reset();
 }
 
@@ -1798,7 +1958,7 @@ void WidgetManagerWindow::Render() {
     if (!EnsureRenderTarget()) {
         return;
     }
-    if (!wallpapersLoaded_) {
+    if (!quick_ && !wallpapersLoaded_) {
         RefreshWallpapers(true);
     }
 
@@ -1813,6 +1973,34 @@ void WidgetManagerWindow::Render() {
     rt_->SetDpi(96.f*scale,96.f*scale);
     const auto size = rt_->GetSize();
     const float w = size.width, h = size.height;
+
+    if (quick_) {
+        const auto media=callbacks_.mediaMonitor ? callbacks_.mediaMonitor->GetMetadataSnapshot() : MediaSnapshot{};
+        SyncPreviewArtBitmap(rt_.Get(),media);
+        rt_->BeginDraw();
+        rt_->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
+        constexpr float durationMs = 240.f;
+        const float t = pickerStarted_ ? std::min(1.f, float(GetTickCount64()-pickerStarted_)/durationMs) : 1.f;
+        const float remaining = 1.f-t;
+        const float ease = 1.f-remaining*remaining*remaining;
+        if (pickerStarted_ && t>=1.f) {
+            KillTimer(hwnd_,kPickerAnimationTimer);
+            pickerStarted_=0;
+        }
+        rt_->Clear(D2D1::ColorF(0x06080Du,.16f+.32f*ease));
+        if (t<1.f && !pickerLayer_) rt_->CreateLayer(pickerLayer_.GetAddressOf());
+        const bool fade = t<1.f && pickerLayer_;
+        if (fade) {
+            auto params=D2D1::LayerParameters(D2D1::RectF(w*.5f-440,h*.5f-280,w*.5f+440,h*.5f+320));
+            params.opacity=ease;
+            rt_->PushLayer(params,pickerLayer_.Get());
+        }
+        // Offset layout and hit regions together, including during rapid clicks.
+        DrawPicker(w,h+36.f*(1.f-ease),ClockWidget::CaptureLocalTime(true),media);
+        if (fade) rt_->PopLayer();
+        if (rt_->EndDraw()==D2DERR_RECREATE_TARGET) ReleaseRenderTarget();
+        return;
+    }
 
     const auto widgets = callbacks_.getWidgets ? callbacks_.getWidgets() : std::vector<ClockConfig>{};
     const ClockConfig* selected = nullptr;
@@ -3117,6 +3305,9 @@ LRESULT CALLBACK WidgetManagerWindow::StaticWndProc(HWND hwnd, UINT msg, WPARAM 
 
 LRESULT WidgetManagerWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
     switch (msg) {
+    case WM_ACTIVATEAPP:
+        if (quick_ && !wParam && !pickingFile_ && IsVisible()) Hide();
+        break;
     case WM_GETMINMAXINFO: {
         auto info=reinterpret_cast<MINMAXINFO*>(lParam);
         info->ptMinTrackSize={760,540};
@@ -3143,7 +3334,9 @@ LRESULT WidgetManagerWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
     }
 
     case WM_TIMER:
-        if (wParam == kPreviewTimerId && IsVisible() &&
+        if (wParam == kPickerAnimationTimer && quick_ && IsVisible()) {
+            Render();
+        } else if (wParam == kPreviewTimerId && IsVisible() &&
             (page_ == Page::Home || page_ == Page::ActiveWidgets || page_ == Page::EditWidget)) {
             Render();
         } else if (wParam == kSlideTimerId) {
@@ -3160,6 +3353,17 @@ LRESULT WidgetManagerWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
 
     case WM_KEYDOWN:
+        if (quick_) {
+            switch(wParam) {
+            case VK_ESCAPE: Hide(); break;
+            case VK_UP: FocusRow(focusRow_-1); break;
+            case VK_DOWN: FocusRow(focusRow_+1); break;
+            case VK_LEFT: CycleVariant(-1); break;
+            case VK_RIGHT: CycleVariant(1); break;
+            case VK_RETURN: if (!(lParam & (1L<<30))) PickWidget(); break;
+            }
+            return 0;
+        }
         if (wParam==VK_ESCAPE && page_==Page::EditWidget) { SetPage(Page::ActiveWidgets); Render(); return 0; }
         if (page_ == Page::Home) {
             if (wParam == VK_LEFT) {
@@ -3184,6 +3388,10 @@ LRESULT WidgetManagerWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
         break;
 
     case WM_MOUSEWHEEL: {
+        if (quick_) {
+            FocusRow(focusRow_+(GET_WHEEL_DELTA_WPARAM(wParam)>0?-1:1));
+            return 0;
+        }
         if (maxScrollY_ > 0.0f) {
             const int delta = GET_WHEEL_DELTA_WPARAM(wParam);
             scrollY_ = std::clamp(scrollY_ - static_cast<float>(delta) * 0.45f, 0.0f, maxScrollY_);
@@ -3204,6 +3412,10 @@ LRESULT WidgetManagerWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         const D2D1_POINT_2F pt = PixelsToDips(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
         lastMouseDip_ = pt;
+        if (quick_) {
+            const auto* item=HitTest(pt);
+            if (item && item->kind==HitKind::PickerRow && focusRow_!=item->value) FocusRow(item->value);
+        }
         if (draggingOpacity_) {
             ApplyOpacityAt(pt.x);
         } else if (draggingSlider_ != HitKind::None) {
@@ -3227,6 +3439,14 @@ LRESULT WidgetManagerWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_LBUTTONDOWN: {
         const D2D1_POINT_2F pt = PixelsToDips(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
         const HitRegion* hit = HitTest(pt);
+        if (quick_) {
+            if (hit && hit->kind == HitKind::PickerRow) {
+                focusRow_=hit->value;
+                PickWidget();
+            } else if (hit && hit->kind == HitKind::PickerStyle) CycleVariant(hit->value);
+            else if ((hit && hit->kind == HitKind::PickerClose) || !PtInRectF(pickerBounds_,pt)) Hide();
+            return 0;
+        }
         if (hit != nullptr && hit->kind == HitKind::OpacitySlider) {
             draggingOpacity_ = true;
             ::SetCapture(hwnd_);

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string>
 #include <array>
+#include <cwchar>
 
 namespace voidshell {
 
@@ -209,5 +210,55 @@ struct ClockConfig {
     bool appIconInset = false;
     int appIconIndex = 0;
 };
+
+inline ClockConfig NewPanelConfig(std::uint32_t id, WidgetKind kind, ClockStyle initialStyle, MusicStyle initialMusicStyle) {
+    ClockConfig cfg{};
+    cfg.id = id;
+    cfg.kind = kind;
+    wchar_t nameBuf[64]{};
+    if (kind == WidgetKind::Music) {
+        std::swprintf(nameBuf, 64, L"Música %u", cfg.id);
+        cfg.musicStyle = initialMusicStyle;
+        cfg.opacity = 0.92f;
+        cfg.gridCols = 4;
+        cfg.gridRows = 2;
+    } else if (kind == WidgetKind::Calendar) {
+        std::swprintf(nameBuf, 64, L"Calendario %u", cfg.id);
+        cfg.backgroundRgb = 0x263967;
+        cfg.opacity = 0.90f;
+        cfg.gridCols = 5;
+        cfg.gridRows = 4;
+    } else {
+        std::swprintf(nameBuf, 64, L"Reloj %u", cfg.id);
+        cfg.style = initialStyle;
+        cfg.accentRgb = kAccentPalette[static_cast<int>(initialStyle) % kAccentPaletteCount].rgb;
+        cfg.opacity = 0.72f;
+        if (initialStyle >= ClockStyle::Dial) {
+            std::swprintf(nameBuf, 64, L"%s %u", ClockStyleName(initialStyle), cfg.id);
+            cfg.accentRgb = 0x383838;
+            cfg.opacity = 0.96f;
+            cfg.showBorder = false;
+            cfg.gridCols = initialStyle == ClockStyle::Dial ? 2 : 4;
+            if (initialStyle == ClockStyle::Batteries) {
+                cfg.gridCols = 3;
+                cfg.indicators = kSystemIndicators;
+            }
+            cfg.gridRows = 2;
+            if (initialStyle == ClockStyle::Volume) {
+                cfg.gridCols = 1;
+                cfg.accentRgb = 0x202023;
+            }
+        } else if (initialStyle == ClockStyle::SplitXL) {
+            cfg.gridCols = 3;
+            cfg.gridRows = 1;
+            cfg.showSeconds = false;
+        } else {
+            cfg.gridCols = 2;
+            cfg.gridRows = 2;
+        }
+    }
+    cfg.name = nameBuf;
+    return cfg;
+}
 
 } // namespace voidshell

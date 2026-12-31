@@ -154,7 +154,7 @@ private:
     WinEventWatcher watcher_;
     MediaMonitor mediaMonitor_;
     TrayIcon trayIcon_;
-    std::unique_ptr<WidgetManagerWindow> manager_;
+    std::unique_ptr<WidgetManagerWindow> manager_, picker_;
     std::vector<ActiveWidgetEntry> widgets_;
 
     static constexpr UINT WM_TRAY_ICON = WM_APP + 10;

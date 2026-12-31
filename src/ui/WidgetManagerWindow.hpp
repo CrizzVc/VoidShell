@@ -71,11 +71,11 @@ public:
     WidgetManagerWindow(const WidgetManagerWindow&) = delete;
     WidgetManagerWindow& operator=(const WidgetManagerWindow&) = delete;
 
-    bool Create(HINSTANCE hInstance);
+    bool Create(HINSTANCE hInstance, bool picker = false);
     void Destroy() noexcept;
 
     // If selectWidgetId != 0, navigates straight to EditWidget for that widget; otherwise opens Home (or keeps current).
-    void ShowPicker() { SetPage(Page::Home); Show(); }
+    void ShowPicker(POINT anchor);
     void Show(std::uint32_t selectWidgetId = 0);
     void Hide() const noexcept;
     void Refresh(std::uint32_t selectWidgetId = 0);
@@ -85,6 +85,7 @@ public:
 private:
     enum class HitKind {
         None,
+        PickerRow, PickerStyle, PickerClose,
         NavHome,
         NavActiveWidgets,
         NavDesktops,
@@ -221,6 +222,18 @@ private:
     Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> rt_;
     HWND hwnd_ = nullptr;
 
+    void DrawPicker(float width, float height, const ClockTimeSnapshot&, const MediaSnapshot&);
+    void PickWidget();
+    void FocusRow(int index);
+    void CycleVariant(int delta);
+    static constexpr UINT_PTR kPickerAnimationTimer = 3003;
+    ULONGLONG pickerStarted_ = 0;
+    Microsoft::WRL::ComPtr<ID2D1Layer> pickerLayer_;
+    bool quick_ = false;
+    bool pickingFile_ = false;
+    int focusRow_ = 0;
+    int variant_[2]{};
+    D2D1_RECT_F pickerBounds_{};
     Page page_ = Page::Home;
     std::uint32_t selectedId_ = 0;
     float scrollY_ = 0.0f;
