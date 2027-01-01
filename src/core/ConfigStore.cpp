@@ -64,11 +64,12 @@ std::wstring ConfigStore::GetConfigFilePath() {
     return (dir / L"widgets.ini").wstring();
 }
 
-bool ConfigStore::Load(std::vector<ClockConfig>& outWidgets, std::uint32_t& outNextId) {
-    return LoadFromFile(GetConfigFilePath(), outWidgets, outNextId);
+bool ConfigStore::Load(std::vector<ClockConfig>& outWidgets, std::uint32_t& outNextId, bool* fixedSpacing) {
+    return LoadFromFile(GetConfigFilePath(), outWidgets, outNextId, fixedSpacing);
 }
 
-bool ConfigStore::LoadFromFile(const std::wstring& path, std::vector<ClockConfig>& outWidgets, std::uint32_t& outNextId) {
+bool ConfigStore::LoadFromFile(const std::wstring& path, std::vector<ClockConfig>& outWidgets, std::uint32_t& outNextId, bool* fixedSpacing) {
+    if (fixedSpacing) *fixedSpacing = false;
     outWidgets.clear();
     outNextId = 1;
 
@@ -148,6 +149,7 @@ bool ConfigStore::LoadFromFile(const std::wstring& path, std::vector<ClockConfig
         const std::string val = Trim(line.substr(eq + 1));
 
         if (!inWidget) {
+            if (key == "widget_spacing" && fixedSpacing) *fixedSpacing = val == "76x98";
             if (key == "next_id") {
                 try {
                     outNextId = static_cast<std::uint32_t>(std::stoul(val));
@@ -261,11 +263,11 @@ bool ConfigStore::LoadFromFile(const std::wstring& path, std::vector<ClockConfig
     return true;
 }
 
-bool ConfigStore::Save(const std::vector<ClockConfig>& widgets, std::uint32_t nextId) {
-    return SaveToFile(GetConfigFilePath(), widgets, nextId);
+bool ConfigStore::Save(const std::vector<ClockConfig>& widgets, std::uint32_t nextId, bool fixedSpacing) {
+    return SaveToFile(GetConfigFilePath(), widgets, nextId, fixedSpacing);
 }
 
-bool ConfigStore::SaveToFile(const std::wstring& path, const std::vector<ClockConfig>& widgets, std::uint32_t nextId) {
+bool ConfigStore::SaveToFile(const std::wstring& path, const std::vector<ClockConfig>& widgets, std::uint32_t nextId, bool fixedSpacing) {
     const std::filesystem::path filePath(path);
     std::error_code ec;
     std::filesystem::create_directories(filePath.parent_path(), ec);
@@ -276,6 +278,7 @@ bool ConfigStore::SaveToFile(const std::wstring& path, const std::vector<ClockCo
     }
 
     out << "[app]\n";
+    if (fixedSpacing) out << "widget_spacing=76x98\n";
     out << "next_id=" << nextId << "\n\n";
 
     for (const auto& w : widgets) {

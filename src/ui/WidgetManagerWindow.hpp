@@ -24,6 +24,7 @@ namespace voidshell {
 
 struct ManagerDiagnostics {
     std::wstring hostClass;
+    bool fixedSpacing = false;
     int cellWidth = 0;
     int cellHeight = 0;
     int iconCount = 0;
@@ -61,6 +62,7 @@ public:
         std::function<void()> onHide;
         std::function<void()> onExitApp;
         std::function<SIZE()> getCellSize;
+        std::function<void(bool)> onSetFixedSpacing;
         std::function<ManagerDiagnostics()> getDiagnostics;
         MediaMonitor* mediaMonitor = nullptr;
     };
@@ -147,6 +149,7 @@ private:
         ApplyDesktop,
         ExportDesktop,
         DeleteDesktop,
+        CellSpacing,
         ToggleShellNew,
         OpenConfigFolder,
         ExitApp

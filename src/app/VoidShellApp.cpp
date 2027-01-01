@@ -164,12 +164,30 @@ bool VoidShellApp::Initialize(bool picking) {
     cbs.getCellSize = [this]() {
         return SIZE{ grid_.metrics().cellWidth, grid_.metrics().cellHeight };
     };
+    cbs.onSetFixedSpacing = [this](bool fixed) {
+        if (grid_.fixedSpacing() == fixed) return;
+        grid_.RefreshMetrics();
+        grid_.SetFixedSpacing(fixed);
+        if (desktopHost_.IsAlive()) {
+            std::vector<RECT> placed;
+            for (auto& w : widgets_) {
+                const auto& cfg = w.config();
+                const auto cell = grid_.FindFreeCellSpan({cfg.gridCol, cfg.gridRow},
+                    cfg.gridCols, cfg.gridRows, placed, false);
+                ApplyWidgetPlacement(&w, cell, false);
+                placed.push_back(grid_.CellSpanToRect(cell, cfg.gridCols, cfg.gridRows));
+            }
+            RunUnifiedCollisionPass();
+        }
+        SaveConfig();
+    };
     cbs.getDiagnostics = [this]() {
         ManagerDiagnostics d{};
+        d.fixedSpacing = grid_.fixedSpacing();
         if (desktopHost_.IsAlive()) {
             d.hostClass = GetWindowClassText(desktopHost_.handles().hostParent);
-            d.cellWidth = grid_.metrics().cellWidth;
-            d.cellHeight = grid_.metrics().cellHeight;
+            d.cellWidth = grid_.nativeMetrics().cellWidth;
+            d.cellHeight = grid_.nativeMetrics().cellHeight;
             d.iconCount = static_cast<int>(grid_.ReadIcons().size());
             d.autoArrangeEnabled = grid_.IsAutoArrangeEnabled();
         }
@@ -211,7 +229,9 @@ int VoidShellApp::Run() {
 void VoidShellApp::LoadInitialWidgets() {
     std::vector<ClockConfig> loaded;
     std::uint32_t loadedNextId = 1;
-    const bool hadFile = ConfigStore::Load(loaded, loadedNextId);
+    bool fixedSpacing = false;
+    const bool hadFile = ConfigStore::Load(loaded, loadedNextId, &fixedSpacing);
+    grid_.SetFixedSpacing(fixedSpacing);
 
     if (hadFile) {
         nextWidgetId_ = std::max<std::uint32_t>(1, loadedNextId);
@@ -249,7 +269,7 @@ void VoidShellApp::LoadInitialWidgets() {
 }
 
 void VoidShellApp::SaveConfig() const {
-    ConfigStore::Save(GetWidgetConfigs(), nextWidgetId_);
+    ConfigStore::Save(GetWidgetConfigs(), nextWidgetId_, grid_.fixedSpacing());
 }
 
 void VoidShellApp::UpdateTrayTooltip() {

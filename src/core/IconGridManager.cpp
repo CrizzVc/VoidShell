@@ -112,8 +112,20 @@ bool IconGridManager::RefreshMetrics() {
     const auto icons = ReadIcons();
     InferGridOrigin(icons);
     RecomputeCellBounds();
+    native_ = metrics_;
+    SetFixedSpacing(fixedSpacing_);
 
     return true;
+}
+
+void IconGridManager::SetFixedSpacing(bool fixed) noexcept {
+    fixedSpacing_ = fixed;
+    metrics_ = native_;
+    if (fixed) {
+        metrics_.cellWidth = 76;
+        metrics_.cellHeight = 98;
+        RecomputeCellBounds();
+    }
 }
 
 void IconGridManager::InferGridOrigin(const std::vector<IconInfo>& icons) noexcept {
@@ -284,6 +296,12 @@ CellCoord IconGridManager::ClampCellSpan(CellCoord desired, int cols, int rows) 
 }
 
 CollisionReport IconGridManager::ResolveCollisions(const std::vector<RECT>& protectedRects) {
+    // Explorer still snaps its icons to the native grid. Protected rectangles are in pixels.
+    if (fixedSpacing_) {
+        auto explorer = *this;
+        explorer.SetFixedSpacing(false);
+        return explorer.ResolveCollisions(protectedRects);
+    }
     CollisionReport report{};
     if (listView_ == nullptr || !::IsWindow(listView_) || explorerPid_ == 0 || protectedRects.empty()) {
         return report;
@@ -402,7 +420,8 @@ CellCoord IconGridManager::FindFreeCellSpan(
     CellCoord preferred,
     int cols,
     int rows,
-    const std::vector<RECT>& existingWidgetRects
+    const std::vector<RECT>& existingWidgetRects,
+    bool avoidDesktopIcons
 ) const {
     const CellCoord start = ClampCellSpan(preferred, cols, rows);
     const int maxTopLeftCol = std::max(metrics_.minCol, metrics_.maxCol - cols + 1);
@@ -418,10 +437,18 @@ CellCoord IconGridManager::FindFreeCellSpan(
         return false;
     };
 
-    const auto icons = ReadIcons();
     std::unordered_set<std::int64_t> iconCells;
-    for (const auto& ic : icons) {
-        iconCells.insert(PackCellKey(ic.cell.col, ic.cell.row));
+    if (avoidDesktopIcons) {
+        auto explorer = *this;
+        explorer.SetFixedSpacing(false);
+        for (const auto& icon : explorer.ReadIcons()) {
+            const RECT r = explorer.CellSpanToRect(icon.cell,1,1);
+            const int c1 = FloorDiv(r.right-1-metrics_.originX,metrics_.cellWidth);
+            const int r1 = FloorDiv(r.bottom-1-metrics_.originY,metrics_.cellHeight);
+            for (int c=FloorDiv(r.left-metrics_.originX,metrics_.cellWidth); c<=c1; ++c)
+                for (int row=FloorDiv(r.top-metrics_.originY,metrics_.cellHeight); row<=r1; ++row)
+                    iconCells.insert(PackCellKey(c,row));
+        }
     }
 
     auto spanHasIcon = [&](CellCoord tl) {
@@ -465,7 +492,7 @@ CellCoord IconGridManager::FindFreeCellSpan(
         return { false, start };
     };
 
-    if (const auto [foundFree, cellFree] = search(true); foundFree) {
+    if (const auto [foundFree, cellFree] = search(avoidDesktopIcons); foundFree) {
         return cellFree;
     }
     if (const auto [foundNoWidget, cellNoWidget] = search(false); foundNoWidget) {

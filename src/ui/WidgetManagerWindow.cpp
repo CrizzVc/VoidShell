@@ -1904,6 +1904,10 @@ void WidgetManagerWindow::HandleClick(D2D1_POINT_2F pt) {
         }
         break;
     }
+    case HitKind::CellSpacing:
+        if (callbacks_.onSetFixedSpacing) callbacks_.onSetFixedSpacing(hit->value == 1);
+        Render();
+        break;
     case HitKind::ToggleShellNew:
         if (!shellnew::configure(!shellnew::enabled()))
             MessageBoxW(hwnd_,L"No se pudo cambiar la integración con Windows.",L"VoidShell",MB_ICONWARNING);
@@ -3152,10 +3156,17 @@ void WidgetManagerWindow::DrawEditWidgetPage(
             }
             if (!isSplitXL) toggle(1,1,HitKind::ToggleSeconds,L"Segundos",selected.showSeconds);
         }
-        if (hasAccent && (selected.style==ClockStyle::Weather || selected.style==ClockStyle::Batteries || isSplitXL)) {
-            auto kind=isSplitXL?HitKind::CycleClockBorderWidth:selected.style==ClockStyle::Weather?HitKind::ChooseCity:HitKind::ChooseIndicators;
-            std::wstring label=isSplitXL?L"Grosor del borde · "+std::to_wstring(selected.clockBorderWidth)+L" px":
-                selected.style==ClockStyle::Weather?L"Ciudad · "+(selected.city.empty()?std::wstring(L"Automática"):selected.city):L"Elegir indicadores";
+        if (isSplitXL) {
+            const float x=left+2*contentW/3;
+            const bool hot=hoveredKind_==HitKind::CycleClockBorderWidth;
+            DrawTextStr(rt,L"Grosor del borde",backFmt.Get(),RectF(x,y,right,y+20),hot?textMain.Get():textSub.Get());
+            const auto button=RectF(x,y+24,x+96,y+54);
+            rt->FillRoundedRectangle(RoundedRect(button,9,9),hot?cardHov.Get():cardBg.Get());
+            DrawTextStr(rt,std::to_wstring(selected.clockBorderWidth)+L" px",lblFmt.Get(),button,textMain.Get());
+            hitRegions_.push_back({button,HitKind::CycleClockBorderWidth,selected.id,0});
+        } else if (hasAccent && (selected.style==ClockStyle::Weather || selected.style==ClockStyle::Batteries)) {
+            auto kind=selected.style==ClockStyle::Weather?HitKind::ChooseCity:HitKind::ChooseIndicators;
+            std::wstring label=selected.style==ClockStyle::Weather?L"Ciudad · "+(selected.city.empty()?std::wstring(L"Automática"):selected.city):L"Elegir indicadores";
             auto r=RectF(left,y+72,right,y+112);
             rt->FillRoundedRectangle(RoundedRect(r,10,10),hoveredKind_==kind?cardHov.Get():cardBg.Get());
             DrawTextStr(rt,label,lblFmt.Get(),r,textMain.Get());
@@ -3244,14 +3255,27 @@ void WidgetManagerWindow::DrawSettingsPage(
     };
 
     wchar_t cellBuf[64]{};
-    std::swprintf(cellBuf, 64, L"%d × %d px", diag.cellWidth, diag.cellHeight);
+    std::swprintf(cellBuf, 64, L"Original de este PC · %d × %d px", diag.cellWidth, diag.cellHeight);
     wchar_t iconBuf[32]{};
     std::swprintf(iconBuf, 32, L"%d", diag.iconCount);
     wchar_t activeBuf[32]{};
     std::swprintf(activeBuf, 32, L"%zu", activeCount);
 
     drawRow(y + 10.0f,  L"Ventana host de iconos", diag.hostClass.empty() ? L"No detectada" : (L"SHELLDLL_DefView (" + diag.hostClass + L")"), textMain.Get());
-    drawRow(y + 44.0f,  L"Espaciado de celda", cellBuf, textMain.Get());
+    DrawTextStr(rt, L"Espaciado de celda", lblFmt.Get(),
+        D2D1::RectF(left + 20, y + 44, right - 380, y + 78), textSub.Get());
+    const wchar_t* original = diag.cellWidth > 0 && diag.cellHeight > 0 ? cellBuf : L"Original de este PC";
+    for (int i = 0; i < 2; ++i) {
+        const auto rect = D2D1::RectF(right - (i ? 128.f : 372.f), y + 46,
+            right - (i ? 20.f : 134.f), y + 76);
+        const bool active = diag.fixedSpacing == (i == 1);
+        const bool hot = hoveredKind_ == HitKind::CellSpacing && hoveredValue_ == i;
+        rt->FillRoundedRectangle(D2D1::RoundedRect(rect, 8, 8),
+            active ? textMain.Get() : hot ? cardHov.Get() : border.Get());
+        DrawTextStr(rt, i ? L"76 × 98 px" : original, btnFmt.Get(), rect,
+            active ? cardBg.Get() : textMain.Get());
+        hitRegions_.push_back({rect, HitKind::CellSpacing, 0, i});
+    }
     drawRow(y + 78.0f,  L"Iconos detectados en escritorio", iconBuf, textMain.Get());
     drawRow(y + 112.0f, L"Widgets activos", activeBuf, accent.Get());
     drawRow(y + 144.0f, L"Organizar iconos automáticamente", diag.autoArrangeEnabled ? L"Activo (bloquea reubicación)" : L"Desactivado", diag.autoArrangeEnabled ? warn.Get() : textMain.Get());

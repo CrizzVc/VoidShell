@@ -47,6 +47,9 @@ public:
 
     void Attach(HWND listView, DWORD explorerPid) noexcept;
     bool RefreshMetrics();
+    void SetFixedSpacing(bool fixed) noexcept;
+    bool fixedSpacing() const noexcept { return fixedSpacing_; }
+    const GridMetrics& nativeMetrics() const noexcept { return native_; }
 
     bool IsAutoArrangeEnabled() const noexcept;
     bool IsSnapToGridEnabled() const noexcept;
@@ -64,7 +67,7 @@ public:
     CollisionReport ResolveCollisions(const std::vector<RECT>& protectedRects);
 
     // Finds a free top-left cell for a widget of size (cols x rows), avoiding other widget rects and icons when possible.
-    CellCoord FindFreeCellSpan(CellCoord preferred, int cols, int rows, const std::vector<RECT>& existingWidgetRects) const;
+    CellCoord FindFreeCellSpan(CellCoord preferred, int cols, int rows, const std::vector<RECT>& existingWidgetRects, bool avoidIcons = true) const;
 
     const GridMetrics& metrics() const noexcept { return metrics_; }
     HWND listView() const noexcept { return listView_; }
@@ -79,6 +82,8 @@ private:
     HWND listView_ = nullptr;
     DWORD explorerPid_ = 0;
     GridMetrics metrics_{};
+    GridMetrics native_{};
+    bool fixedSpacing_ = false;
 };
 
 } // namespace voidshell
