@@ -300,7 +300,10 @@ void ClockWidget::DrawClockCard(
         bgBrush.GetAddressOf()
     );
     rt->CreateSolidColorBrush(borderColor, borderBrush.GetAddressOf());
-    rt->CreateSolidColorBrush(RgbToColorF(config.accentRgb, 0.96f), primaryBrush.GetAddressOf());
+    const auto textRgb = config.showBackground
+        ? ReadableText(config.accentRgb,isSplitXL ? config.clockBackgroundRgb : 0x0E131Du)
+        : config.accentRgb;
+    rt->CreateSolidColorBrush(RgbToColorF(textRgb, 0.96f), primaryBrush.GetAddressOf());
     rt->CreateSolidColorBrush(D2D1::ColorF(0.75f, 0.80f, 0.88f, 0.78f), secondaryBrush.GetAddressOf());
     rt->CreateSolidColorBrush(accentColor, accentBrush.GetAddressOf());
     rt->CreateSolidColorBrush(D2D1::ColorF(1.0f, 1.0f, 1.0f, 0.14f), trackBrush.GetAddressOf());
@@ -653,7 +656,7 @@ void ClockWidget::OnContextMenu(POINT screenPt) {
         return;
     }
 
-    ::AppendMenuW(menu, MF_STRING, kCmdEditInManager, L"Editar en gestor de widgets...");
+    ::AppendMenuW(menu, MF_STRING, kCmdEditInManager, L"Editar widget…");
     ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
     if (config_.style != ClockStyle::Volume) {

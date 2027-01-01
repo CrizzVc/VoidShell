@@ -669,6 +669,7 @@ void VoidShellApp::UpdateWidgetConfig(const ClockConfig& updated, bool sizeChang
         ApplyWidgetPlacement(e, { updated.gridCol, updated.gridRow }, true);
     }
     SaveConfig();
+    if (picker_ && picker_->IsVisible() && manager_ && manager_->IsVisible()) manager_->Refresh();
 }
 
 void VoidShellApp::RemoveWidget(std::uint32_t id) {
@@ -881,6 +882,12 @@ void VoidShellApp::OpenPicker(POINT anchor) {
 
 void VoidShellApp::OpenManager(std::uint32_t selectId) {
     pickerPending_ = false;
+    if (selectId && picker_ && (picker_->hwnd() || picker_->Create(hInstance_,true))) {
+        POINT cursor{};
+        GetCursorPos(&cursor);
+        picker_->ShowPicker(cursor,selectId);
+        return;
+    }
     if (picker_ && picker_->IsVisible()) picker_->Hide();
     if (manager_) {
         manager_->Show(selectId);

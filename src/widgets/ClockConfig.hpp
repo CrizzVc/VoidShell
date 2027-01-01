@@ -5,8 +5,27 @@
 #include <string>
 #include <array>
 #include <cwchar>
+#include <cmath>
 
 namespace voidshell {
+
+inline float RelativeLuminance(std::uint32_t rgb) noexcept {
+    auto linear=[](unsigned component) {
+        float v=(component&255)/255.f;
+        return v<=.04045f ? v/12.92f : std::pow((v+.055f)/1.055f,2.4f);
+    };
+    return .2126f*linear(rgb>>16)+.7152f*linear(rgb>>8)+.0722f*linear(rgb);
+}
+
+inline bool UseDarkText(std::uint32_t background) noexcept {
+    return RelativeLuminance(background)>.179f;
+}
+
+inline std::uint32_t ReadableText(std::uint32_t preferred, std::uint32_t background) noexcept {
+    float a=RelativeLuminance(preferred)+.05f, b=RelativeLuminance(background)+.05f;
+    if (a>=4.5f*b || b>=4.5f*a) return preferred;
+    return UseDarkText(background) ? 0x08090Bu : 0xFFFFFFu;
+}
 
 enum class WidgetKind : int {
     Clock = 0,

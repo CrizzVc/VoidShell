@@ -75,7 +75,7 @@ public:
     void Destroy() noexcept;
 
     // If selectWidgetId != 0, navigates straight to EditWidget for that widget; otherwise opens Home (or keeps current).
-    void ShowPicker(POINT anchor);
+    void ShowPicker(POINT anchor, std::uint32_t editId = 0);
     void Show(std::uint32_t selectWidgetId = 0);
     void Hide() const noexcept;
     void Refresh(std::uint32_t selectWidgetId = 0);

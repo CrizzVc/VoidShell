@@ -313,7 +313,7 @@ void DrawSolidPlayer(ID2D1RenderTarget* rt,IDWriteFactory* dw,D2D1_RECT_F b,
     if (l.s<4) return;
     const float s=l.s, x=l.card.left, y=l.card.top;
     const UINT32 rgb=art ? (m.artDominantRed<<16 | m.artDominantGreen<<8 | m.artDominantBlue) : 0x353535;
-    const bool light=((rgb>>16)*.299f+((rgb>>8)&255)*.587f+(rgb&255)*.114f)>155;
+    const bool light=UseDarkText(rgb);
     ComPtr<ID2D1SolidColorBrush> bg,ink;
     ComPtr<ID2D1Factory> factory;
     rt->GetFactory(&factory);
@@ -711,28 +711,29 @@ void MusicWidget::DrawMusicCard(
             const float flatR = static_cast<float>(media.artDominantRed) / 255.0f;
             const float flatG = static_cast<float>(media.artDominantGreen) / 255.0f;
             const float flatB = static_cast<float>(media.artDominantBlue) / 255.0f;
-            const float luminance = flatR * 0.2126f + flatG * 0.7152f + flatB * 0.0722f;
+            const bool darkText = UseDarkText((media.artDominantRed<<16) |
+                (media.artDominantGreen<<8) | media.artDominantBlue);
             rt->CreateSolidColorBrush(D2D1::ColorF(flatR, flatG, flatB, bgAlpha), flatBrush.GetAddressOf());
             rt->CreateSolidColorBrush(
-                luminance < 0.58f
+                !darkText
                     ? D2D1::ColorF(0.98f, 0.98f, 0.99f, 0.98f)
                     : D2D1::ColorF(0.08f, 0.08f, 0.09f, 0.96f),
                 flatTitleBrush.GetAddressOf()
             );
             rt->CreateSolidColorBrush(
-                luminance < 0.58f
+                !darkText
                     ? D2D1::ColorF(0.76f, 0.76f, 0.79f, 0.92f)
                     : D2D1::ColorF(0.38f, 0.38f, 0.41f, 0.92f),
                 flatSubBrush.GetAddressOf()
             );
             rt->CreateSolidColorBrush(
-                luminance < 0.58f
+                !darkText
                     ? D2D1::ColorF(0.99f, 0.99f, 0.99f, 0.98f)
                     : D2D1::ColorF(0.08f, 0.08f, 0.10f, 0.98f),
                 flatControlBrush.GetAddressOf()
             );
             rt->CreateSolidColorBrush(
-                luminance < 0.58f
+                !darkText
                     ? D2D1::ColorF(0.08f, 0.08f, 0.10f, 0.98f)
                     : D2D1::ColorF(0.99f, 0.99f, 0.99f, 0.98f),
                 flatIconBrush.GetAddressOf()
@@ -1623,7 +1624,7 @@ void MusicWidget::OnContextMenu(POINT screenPt) {
         return;
     }
 
-    ::AppendMenuW(menu, MF_STRING, kCmdEditInManager, L"Editar en gestor de widgets...");
+    ::AppendMenuW(menu, MF_STRING, kCmdEditInManager, L"Editar widget…");
     ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 
     HMENU styleMenu = ::CreatePopupMenu();

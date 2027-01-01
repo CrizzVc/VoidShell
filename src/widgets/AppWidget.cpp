@@ -507,7 +507,7 @@ void AppWidget::OnClick(POINT) {
 void AppWidget::OnContextMenu(POINT screenPt) {
     HMENU menu = ::CreatePopupMenu();
     if (!menu) return;
-    ::AppendMenuW(menu, MF_STRING, kCmdEditInManager, L"Editar en gestor de widgets...");
+    ::AppendMenuW(menu, MF_STRING, kCmdEditInManager, L"Editar widget…");
     ::AppendMenuW(menu, MF_STRING, kCmdPickShortcut, L"Elegir acceso directo...");
     ::AppendMenuW(menu, MF_STRING, kCmdPickIcon, L"Elegir icono personalizado...");
     ::AppendMenuW(menu, MF_STRING | (config_.appIconImagePath.empty() ? MF_GRAYED : 0), kCmdClearIcon, L"Usar icono de la aplicación");

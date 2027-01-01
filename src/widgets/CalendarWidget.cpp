@@ -106,14 +106,15 @@ void CalendarWidget::DrawCalendarCard(
 
     Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> backgroundBrush, borderBrush, textBrush, mutedBrush, fadedBrush, todayBrush, todayTextBrush, warningBrush;
     const D2D1_COLOR_F bg = ClockWidget::RgbToColorF(config.backgroundRgb, std::clamp(config.opacity, 0.25f, 0.96f));
-    const D2D1_COLOR_F fontColor = ClockWidget::RgbToColorF(config.calendarFontRgb, 0.97f);
+    const auto textRgb=config.showBackground ? ReadableText(config.calendarFontRgb,config.backgroundRgb) : config.calendarFontRgb;
+    const D2D1_COLOR_F fontColor = ClockWidget::RgbToColorF(textRgb, 0.97f);
     const float fontBrightness = 0.299f * fontColor.r + 0.587f * fontColor.g + 0.114f * fontColor.b;
     rt->CreateSolidColorBrush(bg, backgroundBrush.GetAddressOf());
     rt->CreateSolidColorBrush(D2D1::ColorF(0.82f, 0.87f, 0.98f, hovered || dragging ? 0.48f : 0.22f), borderBrush.GetAddressOf());
     rt->CreateSolidColorBrush(fontColor, textBrush.GetAddressOf());
-    rt->CreateSolidColorBrush(DerivedFontColor(config.calendarFontRgb, 0.68f, 0.94f), mutedBrush.GetAddressOf());
-    rt->CreateSolidColorBrush(DerivedFontColor(config.calendarFontRgb, 0.46f, 0.82f), fadedBrush.GetAddressOf());
-    rt->CreateSolidColorBrush(ClockWidget::RgbToColorF(config.calendarFontRgb, 0.98f), todayBrush.GetAddressOf());
+    rt->CreateSolidColorBrush(DerivedFontColor(textRgb, 0.68f, 0.94f), mutedBrush.GetAddressOf());
+    rt->CreateSolidColorBrush(DerivedFontColor(textRgb, 0.46f, 0.82f), fadedBrush.GetAddressOf());
+    rt->CreateSolidColorBrush(ClockWidget::RgbToColorF(textRgb, 0.98f), todayBrush.GetAddressOf());
     rt->CreateSolidColorBrush(
         fontBrightness > 0.52f ? D2D1::ColorF(0.08f, 0.10f, 0.16f, 1.0f) : D2D1::ColorF(1.0f, 1.0f, 1.0f, 1.0f),
         todayTextBrush.GetAddressOf()
@@ -334,7 +335,7 @@ void CalendarWidget::OnContextMenu(POINT screenPt) {
         return;
     }
 
-    ::AppendMenuW(menu, MF_STRING, kCmdEditInManager, L"Editar en gestor de widgets...");
+    ::AppendMenuW(menu, MF_STRING, kCmdEditInManager, L"Editar widget…");
     ::AppendMenuW(menu, MF_STRING | (config_.showBackground ? MF_CHECKED : 0), kCmdToggleBackground, L"Mostrar fondo");
     ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
 

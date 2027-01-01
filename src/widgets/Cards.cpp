@@ -329,8 +329,8 @@ struct Canvas {
             ink->SetColor(ColorF(rgb,alpha*(blur?.61f:1.f)));
             rt->FillRoundedRectangle(card,ink.Get());
         }
-        float light=((rgb>>16)*.299f+((rgb>>8)&255)*.587f+(rgb&255)*.114f);
-        ink->SetColor(ColorF(visible && light>158?ColorF::Black:ColorF::White));
+
+        ink->SetColor(ColorF(visible && UseDarkText(rgb)?ColorF::Black:ColorF::White));
         if (border) rt->DrawRoundedRectangle(card,ink.Get(),1);
     }
 };

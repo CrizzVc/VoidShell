@@ -504,7 +504,7 @@ void ImageWidget::OnContextMenu(POINT screenPt) {
         return;
     }
 
-    ::AppendMenuW(menu, MF_STRING, kCmdEditInManager, L"Editar en gestor de widgets...");
+    ::AppendMenuW(menu, MF_STRING, kCmdEditInManager, L"Editar widget…");
     ::AppendMenuW(menu, MF_STRING, kCmdPickImage, L"Elegir imagen...");
     ::AppendMenuW(menu, MF_STRING | (config_.imagePath.empty() ? MF_GRAYED : 0), kCmdClearImage, L"Quitar imagen");
     ::AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
