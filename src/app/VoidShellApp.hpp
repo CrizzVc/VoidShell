@@ -33,7 +33,7 @@ public:
     VoidShellApp& operator=(const VoidShellApp&) = delete;
 
     bool Initialize(bool picking = false);
-    void OpenPicker(POINT anchor);
+    void OpenPicker(POINT anchor, bool wallpapers = false);
     int Run();
 
 private:

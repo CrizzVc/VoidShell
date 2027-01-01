@@ -697,13 +697,18 @@ ClockConfig PickerConfig(int row, const int (&variant)[2]) {
 }
 }
 
-void WidgetManagerWindow::ShowPicker(POINT anchor, std::uint32_t editId) {
+void WidgetManagerWindow::ShowPicker(POINT anchor, std::uint32_t editId, bool wallpapers) {
     MONITORINFO monitor{sizeof(monitor)};
     if (!GetMonitorInfoW(MonitorFromPoint(anchor,MONITOR_DEFAULTTONEAREST),&monitor)) return;
     auto r=monitor.rcMonitor;
+    wallpaperPicker_ = wallpapers;
     selectedId_=editId;
     SetPage(editId ? Page::EditWidget : Page::Home);
-    SetWindowTextW(hwnd_,editId ? L"Editar widget" : L"Nuevo widget");
+    if (wallpapers) {
+        wallpaperFirst_ = 0;
+        ReloadWallpapers();
+    }
+    SetWindowTextW(hwnd_,wallpapers ? L"VoidShell Wallpapers" : editId ? L"Editar widget" : L"Nuevo widget");
     focusRow_=0;
     hoveredKind_=HitKind::None;
     KillTimer(hwnd_,kPickerAnimationTimer);
@@ -718,6 +723,25 @@ void WidgetManagerWindow::ShowPicker(POINT anchor, std::uint32_t editId) {
     SetFocus(hwnd_);
     SetTimer(hwnd_,kPreviewTimerId,1000,nullptr);
     Render();
+}
+
+void WidgetManagerWindow::ReloadWallpapers() {
+    LoadWallpaperFolder();
+    RefreshWallpapers(false);
+    if (IsVisible()) Render();
+}
+
+void WidgetManagerWindow::FocusWallpaper(int index) {
+    if (wallpapers_.empty()) return;
+    index = std::clamp(index, 0, int(wallpapers_.size()) - 1);
+    if (index == wallpaperIndex_) return;
+    wallpaperIndex_ = index;
+    Render();
+}
+
+void WidgetManagerWindow::ConfirmWallpaper() {
+    if (!wallpapers_.empty() && GetPreviewImageBitmap(rt_.Get(), wallpapers_[wallpaperIndex_].path)
+        && ApplySelectedWallpaper()) Hide();
 }
 
 void WidgetManagerWindow::FocusRow(int index) {
@@ -749,6 +773,84 @@ void WidgetManagerWindow::PickWidget() {
         id=callbacks_.onAddWidget(cfg.kind,cfg.style,cfg.musicStyle);
     }
     if (id) Hide();
+}
+
+void WidgetManagerWindow::DrawWallpaperPicker(float w, float h, float offset) {
+    using namespace D2D1;
+    auto rt = rt_.Get();
+    Microsoft::WRL::ComPtr<ID2D1SolidColorBrush> ink;
+    if (FAILED(rt->CreateSolidColorBrush(ColorF(kText), &ink))) return;
+    auto color = [&](UINT32 rgb, float opacity = 1.f) {
+        ink->SetColor(ColorF(rgb, opacity));
+        return ink.Get();
+    };
+    auto title = MakeTextFmt(dwriteFactory_, L"Segoe UI Variable Display", DWRITE_FONT_WEIGHT_SEMI_BOLD, 24);
+    auto label = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_MEDIUM, 16);
+    auto hint = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_NORMAL, 13);
+    auto button = MakeTextFmt(dwriteFactory_, L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, 14, DWRITE_TEXT_ALIGNMENT_CENTER);
+    auto icon = MakeTextFmt(dwriteFactory_, L"Segoe MDL2 Assets", DWRITE_FONT_WEIGHT_NORMAL, 16, DWRITE_TEXT_ALIGNMENT_CENTER);
+
+    const float width = std::min(1216.f, w*.88f);
+    const float left = (w-width)/2, right = left+width;
+    const float list = right-width*.31f, end = list-width*.055f;
+    const float height = std::min(h*.82f, (end-left)*.5625f+128);
+    const float top = (h-height)/2+offset, bottom = top+height;
+    pickerBounds_ = RectF(left-16, top-16, right+16, bottom+16);
+    DrawTextStr(rt, L"VoidShell Wallpapers", title.Get(), RectF(left,top,end,top+42), color(kText));
+    DrawTextStr(rt, L"Fondos de pantalla", label.Get(), RectF(list,top,right-42,top+42), color(kText));
+    auto action = [&](HitKind kind, D2D1_RECT_F r, const wchar_t* text, bool primary = false) {
+        bool hot = hoveredKind_ == kind;
+        rt->FillRoundedRectangle(RoundedRect(r, 10, 10), color(kText, primary ? (hot ? .85f : 1.f) : (hot ? .21f : .10f)));
+        DrawTextStr(rt, text, kind == HitKind::PickerClose ? icon.Get() : button.Get(), r, color(primary ? 0x151519 : kText));
+        hitRegions_.push_back({r,kind,0,0});
+    };
+    action(HitKind::PickerClose, RectF(right-38,top+2,right,top+40), L"\uE711");
+    action(HitKind::WallpaperPickFolder, RectF(list,bottom-42,right,bottom), L"Elegir carpeta");
+
+    const int count = int(wallpapers_.size());
+    const float y = top+60, base = bottom-62;
+    auto box = RectF(left,y,end,base);
+    rt->FillRoundedRectangle(RoundedRect(box,12,12),color(0x000000,.26f));
+    if (!count) {
+        DrawTextStr(rt, L"Elige una carpeta con imágenes JPG, PNG o BMP", button.Get(), box, color(kText));
+        DrawTextStr(rt, L"No hay fondos disponibles", hint.Get(), RectF(list,y,right,y+44), color(kMuted));
+        return;
+    }
+    const auto& selected = wallpapers_[wallpaperIndex_];
+    auto bitmap = GetPreviewImageBitmap(rt, selected.path);
+    if (bitmap) {
+        auto size = bitmap->GetSize();
+        float scale = std::min((end-left)/size.width, (base-y)/size.height);
+        float x = (end+left-size.width*scale)/2, py = (base+y-size.height*scale)/2;
+        rt->DrawBitmap(bitmap, RectF(x,py,x+size.width*scale,py+size.height*scale));
+        action(HitKind::WallpaperApply, RectF(end-142,bottom-42,end,bottom), L"Aplicar fondo", true);
+    } else {
+        DrawTextStr(rt, L"No se pudo abrir la imagen", button.Get(), box, color(kMuted));
+    }
+    DrawTextStr(rt, selected.title, label.Get(), RectF(left,bottom-43,end-152,bottom-19), color(kText));
+    DrawTextStr(rt, std::to_wstring(wallpaperIndex_+1)+L" de "+std::to_wstring(count),
+        hint.Get(), RectF(left,bottom-19,end-152,bottom), color(kMuted));
+
+    wallpaperRows_ = std::max(1, int((base-y)/48));
+    wallpaperFirst_ = std::clamp(wallpaperFirst_, std::max(0,wallpaperIndex_-wallpaperRows_+1),
+        std::min(wallpaperIndex_,std::max(0,count-wallpaperRows_)));
+    const float step = (base-y)/wallpaperRows_;
+    for (int i=wallpaperFirst_; i<std::min(count,wallpaperFirst_+wallpaperRows_); ++i) {
+        const float row = y+(i-wallpaperFirst_)*step;
+        const auto r = RectF(list,row,right-9,row+step-4);
+        const bool active = i == wallpaperIndex_;
+        if (active) rt->FillRoundedRectangle(RoundedRect(r,10,10),color(kText));
+        const auto fg = active ? 0x151519u : kText;
+        DrawTextStr(rt,wallpapers_[i].title,label.Get(),RectF(list+16,row,right-45,r.bottom),color(fg));
+        if (_wcsicmp(wallpapers_[i].path.c_str(),currentWallpaperPath_.c_str()) == 0)
+            DrawTextStr(rt,L"\uE73E",icon.Get(),RectF(right-44,row,right-12,r.bottom),color(fg));
+        hitRegions_.push_back({r,HitKind::WallpaperSelectIndex,0,i});
+    }
+    if (count > wallpaperRows_) {
+        float unit = (base-y)/count;
+        float pos = y+unit*wallpaperFirst_;
+        rt->FillRoundedRectangle(RoundedRect(RectF(right-3,pos,right,pos+unit*wallpaperRows_),1.5f,1.5f),color(kText,.48f));
+    }
 }
 
 void WidgetManagerWindow::DrawPicker(float w,float h,const ClockTimeSnapshot& time,const MediaSnapshot& media) {
@@ -928,12 +1030,14 @@ ID2D1Bitmap* WidgetManagerWindow::GetPreviewImageBitmap(ID2D1RenderTarget* rt, c
     if (it != previewImageCache_.end() && it->second.stamp == stamp) {
         return it->second.bitmap.Get();
     }
-    if (previewImageCache_.size() >= 24) {
+    if (previewImageCache_.size() >= (wallpaperPicker_ ? 4u : 24u)) {
         previewImageCache_.clear();
     }
     PreviewImageEntry entry;
     entry.stamp = stamp;
+    const HRESULT init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     entry.bitmap = ImageWidget::LoadBitmapFromFile(rt, path);
+    if (SUCCEEDED(init)) CoUninitialize();
     const auto [inserted, _] = previewImageCache_.insert_or_assign(path, std::move(entry));
     return inserted->second.bitmap.Get();
 }
@@ -1025,9 +1129,10 @@ void WidgetManagerWindow::RefreshWallpapers(bool preserveSelection) {
         std::error_code ec;
         if (std::filesystem::is_directory(wallpaperFolder_, ec) && !ec) {
             std::vector<std::filesystem::path> imageFiles;
-            for (const auto& it : std::filesystem::directory_iterator(
-                     wallpaperFolder_, std::filesystem::directory_options::skip_permission_denied, ec)) {
-                if (ec) break;
+            std::filesystem::directory_iterator iter(wallpaperFolder_,
+                std::filesystem::directory_options::skip_permission_denied, ec);
+            for (; !ec && iter != std::filesystem::directory_iterator{}; iter.increment(ec)) {
+                const auto& it = *iter;
                 if (!it.is_regular_file(ec) || ec) continue;
                 if (IsSupportedWallpaperExt(it.path())) {
                     imageFiles.push_back(it.path());
@@ -1062,6 +1167,7 @@ void WidgetManagerWindow::RefreshWallpapers(bool preserveSelection) {
     }
 
     int targetIdx = 0;
+    if (previousSelectedPath.empty()) previousSelectedPath = currentWallpaperPath_;
     if (!previousSelectedPath.empty()) {
         const std::wstring targetLower = ToLowerCopy(previousSelectedPath);
         for (int i = 0; i < static_cast<int>(wallpapers_.size()); ++i) {
@@ -2014,7 +2120,9 @@ void WidgetManagerWindow::Render() {
             rt_->PushLayer(params,pickerLayer_.Get());
         }
         // Offset layout and hit regions together, including during rapid clicks.
-        if (editing) {
+        if (wallpaperPicker_) {
+            DrawWallpaperPicker(w, h, 18.f*(1.f-ease));
+        } else if (editing) {
             constexpr float editorW=1000, editorH=710;
             float x=(w-editorW)/2, y=(h-editorH)/2+18.f*(1.f-ease);
             pickerBounds_=D2D1::RectF(x,y+60,x+editorW,y+editorH);
@@ -3393,6 +3501,19 @@ LRESULT WidgetManagerWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
         return 0;
 
     case WM_KEYDOWN:
+        if (wallpaperPicker_) {
+            switch (wParam) {
+            case VK_ESCAPE: Hide(); break;
+            case VK_UP: FocusWallpaper(wallpaperIndex_ - 1); break;
+            case VK_DOWN: FocusWallpaper(wallpaperIndex_ + 1); break;
+            case VK_PRIOR: FocusWallpaper(wallpaperIndex_ - wallpaperRows_); break;
+            case VK_NEXT: FocusWallpaper(wallpaperIndex_ + wallpaperRows_); break;
+            case VK_HOME: FocusWallpaper(0); break;
+            case VK_END: FocusWallpaper(int(wallpapers_.size()) - 1); break;
+            case VK_RETURN: ConfirmWallpaper(); break;
+            }
+            return 0;
+        }
         if (quick_ && page_==Page::EditWidget) {
             if (wParam==VK_ESCAPE || wParam==VK_RETURN) Hide();
             return 0;
@@ -3432,6 +3553,10 @@ LRESULT WidgetManagerWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
         break;
 
     case WM_MOUSEWHEEL: {
+        if (wallpaperPicker_) {
+            FocusWallpaper(wallpaperIndex_ + (GET_WHEEL_DELTA_WPARAM(wParam)>0 ? -1 : 1));
+            return 0;
+        }
         if (quick_ && page_==Page::Home) {
             FocusRow(focusRow_+(GET_WHEEL_DELTA_WPARAM(wParam)>0?-1:1));
             return 0;
@@ -3456,7 +3581,10 @@ LRESULT WidgetManagerWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
         }
         const D2D1_POINT_2F pt = PixelsToDips(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
         lastMouseDip_ = pt;
-        if (quick_ && page_==Page::Home) {
+        if (wallpaperPicker_) {
+            const auto* item = HitTest(pt);
+            if (item && item->kind == HitKind::WallpaperSelectIndex) FocusWallpaper(item->value);
+        } else if (quick_ && page_==Page::Home) {
             const auto* item=HitTest(pt);
             if (item && item->kind==HitKind::PickerRow && focusRow_!=item->value) FocusRow(item->value);
         }
@@ -3483,6 +3611,19 @@ LRESULT WidgetManagerWindow::WndProc(UINT msg, WPARAM wParam, LPARAM lParam) {
     case WM_LBUTTONDOWN: {
         const D2D1_POINT_2F pt = PixelsToDips(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
         const HitRegion* hit = HitTest(pt);
+        if (wallpaperPicker_) {
+            if (!hit) {
+                if (!PtInRectF(pickerBounds_, pt)) Hide();
+            } else if (hit->kind == HitKind::PickerClose) Hide();
+            else if (hit->kind == HitKind::WallpaperSelectIndex) FocusWallpaper(hit->value);
+            else if (hit->kind == HitKind::WallpaperApply) ConfirmWallpaper();
+            else if (hit->kind == HitKind::WallpaperPickFolder) {
+                pickingFile_ = true;
+                PickWallpaperFolder();
+                pickingFile_ = false;
+            }
+            return 0;
+        }
         if (quick_ && page_==Page::EditWidget && !hit && !PtInRectF(pickerBounds_,pt)) {
             Hide();
             return 0;

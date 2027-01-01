@@ -73,3 +73,7 @@ target_link_libraries(VoidShell PRIVATE
     pdh
     windowsapp
 )
+
+add_library(VoidShellWallpapers SHARED src/shell/WallpaperCommand.cpp src/shell/WallpaperCommand.def)
+target_compile_definitions(VoidShellWallpapers PRIVATE UNICODE _UNICODE NOMINMAX)
+target_link_libraries(VoidShellWallpapers PRIVATE ole32 shell32 shlwapi runtimeobject)

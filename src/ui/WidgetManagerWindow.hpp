@@ -77,7 +77,9 @@ public:
     void Destroy() noexcept;
 
     // If selectWidgetId != 0, navigates straight to EditWidget for that widget; otherwise opens Home (or keeps current).
-    void ShowPicker(POINT anchor, std::uint32_t editId = 0);
+    void ShowPicker(POINT anchor, std::uint32_t editId = 0, bool wallpapers = false);
+    bool IsWallpaperPicker() const noexcept { return wallpaperPicker_; }
+    void ReloadWallpapers();
     void Show(std::uint32_t selectWidgetId = 0);
     void Hide() const noexcept;
     void Refresh(std::uint32_t selectWidgetId = 0);
@@ -225,6 +227,12 @@ private:
     Microsoft::WRL::ComPtr<ID2D1HwndRenderTarget> rt_;
     HWND hwnd_ = nullptr;
 
+    bool wallpaperPicker_ = false;
+    int wallpaperFirst_ = 0;
+    int wallpaperRows_ = 1;
+    void DrawWallpaperPicker(float width, float height, float offset);
+    void FocusWallpaper(int index);
+    void ConfirmWallpaper();
     void DrawPicker(float width, float height, const ClockTimeSnapshot&, const MediaSnapshot&);
     void PickWidget();
     void FocusRow(int index);

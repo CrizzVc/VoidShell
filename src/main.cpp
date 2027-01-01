@@ -84,7 +84,8 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR lpCm
     const std::wstring args = lpCmdLine ? lpCmdLine : L"";
     if (args == L"--enable-shell-new") return voidshell::shellnew::configure(true) ? 0 : 1;
     if (args == L"--disable-shell-new") return voidshell::shellnew::configure(false) ? 0 : 1;
-    const bool pick = args == L"--new-widget";
+    const bool wallpapers = args == L"--wallpapers";
+    const bool pick = wallpapers || args == L"--new-widget";
     POINT anchor{};
     if (pick) GetCursorPos(&anchor);
 
@@ -99,7 +100,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR lpCm
                     GetWindowThreadProcessId(host,&pid);
                     AllowSetForegroundWindow(pid);
                     DWORD_PTR handled{};
-                    return SendMessageTimeoutW(host,voidshell::shellnew::openPicker,anchor.x,anchor.y,
+                    return SendMessageTimeoutW(host,wallpapers ? voidshell::shellnew::openWallpapers : voidshell::shellnew::openPicker,anchor.x,anchor.y,
                         SMTO_ABORTIFHUNG|SMTO_BLOCK,5000,&handled) && handled ? 0 : 1;
                 }
                 Sleep(50);
@@ -112,7 +113,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE /*hPrevInstance*/, PWSTR lpCm
     voidshell::VoidShellApp app(hInstance);
     int exitCode = 1;
     if (app.Initialize(pick)) {
-        if (pick) app.OpenPicker(anchor);
+        if (pick) app.OpenPicker(anchor, wallpapers);
         exitCode = app.Run();
     }
 

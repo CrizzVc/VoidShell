@@ -196,7 +196,10 @@ bool VoidShellApp::Initialize(bool picking) {
     };
     cbs.mediaMonitor = &mediaMonitor_;
     auto quick = cbs;
-    quick.onHide = [this]() { pickerPending_ = false; };
+    quick.onHide = [this]() {
+        pickerPending_ = false;
+        if (picker_ && picker_->IsWallpaperPicker() && manager_) manager_->ReloadWallpapers();
+    };
     picker_ = std::make_unique<WidgetManagerWindow>(d2dFactory_.Get(), dwriteFactory_.Get(), std::move(quick));
 
     manager_ = std::make_unique<WidgetManagerWindow>(d2dFactory_.Get(), dwriteFactory_.Get(), std::move(cbs));
@@ -890,11 +893,11 @@ CellCoord VoidShellApp::PreferredCell(const ClockConfig& cfg) {
     return ComputePresetCell(ClockSnapPreset::TopRight,cfg.gridCols,cfg.gridRows);
 }
 
-void VoidShellApp::OpenPicker(POINT anchor) {
+void VoidShellApp::OpenPicker(POINT anchor, bool wallpapers) {
     pickerAnchor_ = anchor;
-    pickerPending_ = true;
+    pickerPending_ = !wallpapers;
     if (picker_ && (picker_->hwnd() || picker_->Create(hInstance_, true))) {
-        picker_->ShowPicker(anchor);
+        picker_->ShowPicker(anchor, 0, wallpapers);
     } else {
         OpenManager();
     }
@@ -1005,6 +1008,9 @@ LRESULT VoidShellApp::HandleHostMessage(UINT msg, WPARAM wParam, LPARAM lParam) 
     }
 
     switch (msg) {
+    case shellnew::openWallpapers:
+        OpenPicker({static_cast<LONG>(wParam),static_cast<LONG>(lParam)}, true);
+        return 1;
     case shellnew::openPicker:
         OpenPicker({static_cast<LONG>(wParam),static_cast<LONG>(lParam)});
         return 1;

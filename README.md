@@ -64,3 +64,13 @@ Esto genera `build\VoidShell.exe`.
 ```powershell
 .\build\VoidShell.exe --diagnose
 ```
+
+## VoidShell Wallpapers
+
+Ejecuta `build\VoidShell.exe --wallpapers` para abrir la carpeta de fondos del gestor. Usa la rueda o las flechas para previsualizar, Enter para aplicar y Esc para salir. «Elegir carpeta» guarda la ruta para ambas vistas.
+
+Después de compilar, registra el acceso para el usuario actual desde Windows PowerShell.
+
+- `.\wallpapers-menu.ps1 -Classic` agrega el comando a «Mostrar más opciones» en el escritorio.
+- `.\wallpapers-menu.ps1` registra la extensión del menú principal en Windows 11 22H2 o posterior si el equipo admite el registro de paquetes de desarrollo sin firmar. Mantén la carpeta de compilación en su ubicación mientras esté registrada.
+- `.\wallpapers-menu.ps1 -Remove` elimina el acceso antes de mover o borrar la compilación.

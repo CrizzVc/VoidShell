@@ -4,6 +4,7 @@
 #include <string>
 
 namespace voidshell::shellnew {
+inline constexpr UINT openWallpapers = WM_APP + 44;
 inline constexpr UINT openPicker = WM_APP + 43;
 inline constexpr wchar_t extension[] = L"Software\\Classes\\.voidwidget";
 inline constexpr wchar_t type[] = L"Software\\Classes\\VoidShell.Widget";
